@@ -1,5 +1,8 @@
 # 🎭 Claude Agent Orchestra
 
+> [!WARNING]
+> **Don't deploy the code in this repository.** Text in a GitHub issue can run commands on the server ([details](docs/design/source/existing-code.md)). It is being replaced by the Forge, which is designed in [docs/design](docs/design/README.md) and not built yet.
+
 <p align="center">
   <img src="docs/logo.png" alt="Claude Agent Orchestra" width="200"/>
 </p>
