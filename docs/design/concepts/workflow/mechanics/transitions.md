@@ -42,6 +42,8 @@ Events come from the git host, a finished run or a limit. A run's result is an e
 | blocked | answer | comment by someone with write access | build | |
 | checking | CI passed | for the current commit | review | |
 | checking | CI failed | attempts left | build | Yes |
+| checking | conflicts with `main` | | build | |
+| review | no valid result | attempts left | review | Yes |
 | review | passed | for the current commit | ready | |
 | review | findings | attempts left | build | Yes |
 | ready | new commit | | checking | |
@@ -62,9 +64,10 @@ One SQLite file, used only by the orchestrator.
 | `item` | Repository, issue, state, approved text hash, approver, label event id, branch, pull request, head commit, attempts, runs |
 | `run` | Item, role, role version, model, effort, base commit, session id, container name, status, start and end, working time, usage, outcome |
 | `action` | Outbox: item, run, kind, unique key, payload, status, link |
-| `event` | Every event seen, its host id (unique), the state before and after, or why it was ignored |
+| `event` | Every event applied or ignored, with the state before and after |
 | `pause` | Why the queue is paused and until when |
-| `cursor` | How far polling has read, per repository |
+
+There is no cursor: each poll compares the git host's current state with the database, so an outage misses nothing.
 
 A state change, its event and any actions it causes are written in one transaction.
 
@@ -72,7 +75,7 @@ A state change, its event and any actions it causes are written in one transacti
 
 On start, before polling:
 
-1. **Runs marked open:** if the container is still there, attach to it. If not, resume the session in a new container. If that fails, record a failed attempt.
+1. **Runs marked open:** remove the container and start the step again as a new run. It doesn't count as a failed attempt. A run's files only leave its container at the end, so there is nothing to attach to.
 2. **Actions not marked done:** look on the git host first, using the action's key, then do it if it's missing. Keys are the branch and commit for a push, the branch for a pull request, the commit and name for a check, and a hidden run id for a comment.
 3. **Containers and work folders with no open run:** remove them.
 
@@ -80,5 +83,5 @@ On start, before polling:
 
 - **Edits between the label and the next poll.** The approved hash is taken at polling time, so an author could change the text in that minute. The orchestrator compares the issue's last edit time with the label's time. A later edit sends the item to `waiting`.
 - **Someone else pushes to a `forge/*` branch.** Their commit is kept. The item goes back to `checking`, and the next coder run starts from it.
-- **`main` moves on.** Nothing happens unless the pull request conflicts. Then the coder starts again from the new `main`, with its earlier patch as input, and the publisher pushes a merge commit. It never force-pushes.
+- **`main` moves on.** Nothing happens unless the pull request conflicts. Then the coder gets the merged files with conflict markers in them, and the publisher pushes the result as a merge commit. It never force-pushes.
 - **The coder weakens the checks.** Verify runs commands from the base branch's Forge configuration, but those can call `package.json` scripts the coder can edit. If a change touches tests, test configuration or scripts, the reviewer is told and must accept it explicitly.

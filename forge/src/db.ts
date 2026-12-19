@@ -1,0 +1,126 @@
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { type Event, type State, isActive, step } from "./machine";
+
+export interface Work { tree: string; parents: string[]; conflicts: string[] }
+export interface Item {
+  id: number; repo: string; issue: number; state: State; title: string; text_hash: string; approver: string;
+  label_event: number; round: number; branch: string; pr: number | null; head: string | null;
+  work: string | null; feedback: string | null; blocked_at: string | null; attempts: number; runs: number;
+}
+export interface Run {
+  id: string; item: number; role: string; role_hash: string; model: string; effort: string; base: string;
+  session: string; status: "open" | "paused" | "done" | "failed" | "lost"; started: string; ended: string | null;
+  outcome: string | null; usage: string | null; input: string;
+}
+export type ActionKind = "push" | "pr" | "comment" | "review" | "check" | "notify";
+export interface Action { id: number; item: number; run: string | null; kind: ActionKind; payload: string; status: string; tries: number; link: string | null }
+export interface NewAction { kind: ActionKind; run?: string; payload: Record<string, unknown> }
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS item (
+  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL,
+  text_hash TEXT NOT NULL, approver TEXT NOT NULL, label_event INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 1,
+  branch TEXT NOT NULL, pr INTEGER, head TEXT, work TEXT, feedback TEXT, blocked_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, UNIQUE (repo, issue));
+CREATE TABLE IF NOT EXISTS run (
+  id TEXT PRIMARY KEY, item INTEGER NOT NULL REFERENCES item, role TEXT NOT NULL, role_hash TEXT NOT NULL,
+  model TEXT NOT NULL, effort TEXT NOT NULL, base TEXT NOT NULL, session TEXT NOT NULL, status TEXT NOT NULL,
+  started TEXT NOT NULL, ended TEXT, outcome TEXT, usage TEXT, input TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS action (
+  id INTEGER PRIMARY KEY, item INTEGER NOT NULL REFERENCES item, run TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting', tries INTEGER NOT NULL DEFAULT 0, link TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS event (
+  id INTEGER PRIMARY KEY, item INTEGER NOT NULL REFERENCES item, name TEXT NOT NULL, before TEXT NOT NULL,
+  after TEXT, detail TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pause (reason TEXT PRIMARY KEY, until INTEGER);
+`;
+
+const now = () => new Date().toISOString();
+export type ItemFields = Partial<Pick<Item, "title" | "text_hash" | "approver" | "label_event" | "round" | "branch" | "pr" | "head" | "work" | "feedback" | "blocked_at" | "attempts" | "runs">>;
+
+export class Store {
+  readonly db: Database;
+  constructor(path: string, private limits: { attempts: number; runs: number }) {
+    this.db = new Database(path, { create: true, strict: true });
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    this.db.exec(SCHEMA);
+  }
+
+  item(id: number): Item { return this.db.query("SELECT * FROM item WHERE id = ?").get(id) as Item; }
+  find(repo: string, issue: number): Item | null { return this.db.query("SELECT * FROM item WHERE repo = ? AND issue = ?").get(repo, issue) as Item | null; }
+  items(...states: State[]): Item[] {
+    return (this.db.query("SELECT * FROM item ORDER BY id").all() as Item[]).filter((i) => (states.length ? states.includes(i.state) : true));
+  }
+  active(repo: string): Item[] { return this.items().filter((i) => i.repo === repo && (isActive(i.state) || i.state === "escalated")); }
+
+  add(i: Pick<Item, "repo" | "issue" | "title" | "text_hash" | "approver" | "label_event" | "branch">): Item {
+    this.db.query(`INSERT INTO item (repo, issue, state, title, text_hash, approver, label_event, branch)
+      VALUES ($repo, $issue, 'received', $title, $text_hash, $approver, $label_event, $branch)`).run(i);
+    return this.find(i.repo, i.issue) as Item;
+  }
+
+  set(id: number, fields: ItemFields): void {
+    const keys = Object.keys(fields);
+    if (!keys.length) return;
+    this.db.query(`UPDATE item SET ${keys.map((k) => `${k} = $${k}`).join(", ")} WHERE id = $id`).run({ ...fields, id } as Record<string, string | number | null>);
+  }
+
+  /**
+   * Applies an event. The state, the event and the actions it causes are saved together or not at all.
+   * Returns the new state, or null if the event was ignored.
+   */
+  apply(id: number, event: Event, fields: ItemFields = {}, actions: NewAction[] = [], detail = ""): State | null {
+    return this.db.transaction(() => {
+      const item = this.item(id);
+      const s = step(item.state, event);
+      let next = s?.next ?? null;
+      if (s) {
+        const attempts = (fields.attempts ?? item.attempts) + (s.failedAttempt ? 1 : 0);
+        if (s.failedAttempt && attempts >= this.limits.attempts) next = "escalated";
+        this.set(id, { ...fields, attempts });
+        this.db.query("UPDATE item SET state = ? WHERE id = ?").run(next, id);
+        for (const a of actions) this.queue(id, a);
+        if (next === "escalated" || next === "blocked" || next === "ready") this.queue(id, { kind: "notify", payload: { state: next } });
+        if (next === "escalated") this.queue(id, { kind: "comment", payload: { escalated: true, reason: detail || event } });
+      }
+      this.db.query("INSERT INTO event (item, name, before, after, detail, at) VALUES (?, ?, ?, ?, ?, ?)").run(id, event, item.state, next, detail.slice(0, 2000), now());
+      return next;
+    }).immediate();
+  }
+
+  queue(item: number, a: NewAction): void {
+    const payload = { key: randomUUID(), ...a.payload };
+    this.db.query("INSERT INTO action (item, run, kind, payload, at) VALUES (?, ?, ?, ?, ?)").run(item, a.run ?? null, a.kind, JSON.stringify(payload), now());
+  }
+  waitingActions(): Action[] { return this.db.query("SELECT * FROM action WHERE status = 'waiting' ORDER BY id").all() as Action[]; }
+  actionDone(id: number, link: string | null): void { this.db.query("UPDATE action SET status = 'done', link = ? WHERE id = ?").run(link, id); }
+  actionFailed(id: number, giveUp: boolean): void { this.db.query("UPDATE action SET tries = tries + 1, status = ? WHERE id = ?").run(giveUp ? "failed" : "waiting", id); }
+  dropActions(item: number, run: string | null): void { this.db.query("UPDATE action SET status = 'dropped' WHERE item = ? AND run IS ? AND status = 'waiting'").run(item, run); }
+
+  /** Starts a run, or returns null if the item has used up its runs. */
+  startRun(r: Pick<Run, "item" | "role" | "role_hash" | "model" | "effort" | "base" | "input">): Run | null {
+    const item = this.item(r.item);
+    if (item.runs >= this.limits.runs) return null;
+    const id = randomUUID();
+    this.db.transaction(() => {
+      this.set(r.item, { runs: item.runs + 1 });
+      this.db.query(`INSERT INTO run (id, item, role, role_hash, model, effort, base, session, status, started, input)
+        VALUES ($id, $item, $role, $role_hash, $model, $effort, $base, $id, 'open', $started, $input)`).run({ ...r, id, started: now() });
+    }).immediate();
+    return this.run(id);
+  }
+  run(id: string): Run { return this.db.query("SELECT * FROM run WHERE id = ?").get(id) as Run; }
+  runs(status: Run["status"]): Run[] { return this.db.query("SELECT * FROM run WHERE status = ? ORDER BY started").all(status) as Run[]; }
+  endRun(id: string, status: Run["status"], outcome: string, usage: unknown = null): void {
+    this.db.query("UPDATE run SET status = ?, outcome = ?, usage = COALESCE(?, usage), ended = ? WHERE id = ?").run(status, outcome.slice(0, 4000), usage ? JSON.stringify(usage) : null, now(), id);
+  }
+  reopenRun(id: string): void { this.db.query("UPDATE run SET status = 'open' WHERE id = ?").run(id); }
+
+  pause(reason: string, until: number | null): void { this.db.query("INSERT INTO pause (reason, until) VALUES (?, ?) ON CONFLICT (reason) DO UPDATE SET until = excluded.until").run(reason, until); }
+  unpause(reason: string): void { this.db.query("DELETE FROM pause WHERE reason = ?").run(reason); }
+  pauses(at = Date.now()): { reason: string; until: number | null }[] {
+    this.db.query("DELETE FROM pause WHERE until IS NOT NULL AND until <= ?").run(at);
+    return this.db.query("SELECT * FROM pause").all() as { reason: string; until: number | null }[];
+  }
+}
