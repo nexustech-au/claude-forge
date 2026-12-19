@@ -18,7 +18,7 @@ test("label to merge: each step appears once, under the right role", async () =>
   await turn(s);
   expect(state(s)).toBe("ready");
   const head = s.origin.head("forge/1-change-a");
-  expect(s.host.forgeChecks).toEqual([expect.objectContaining({ commit: head, passed: true })]);
+  expect(s.host.forgeChecks).toEqual([expect.objectContaining({ commit: head, conclusion: "success" })]);
   expect(s.notes).toEqual(["widgets #1 is ready to merge"]);
   expect(sh(s.origin.bare, "show", "-s", "--format=%an <%ae>%n%b", head)).toMatch(/^coder\[bot\] <11\+coder\[bot\]@[\s\S]*Forge-Run: [\s\S]*Forge-Approved-By: owner/);
   expect(s.runner.agents[0]?.session).not.toBe(s.runner.agents[1]?.session as string);
@@ -89,7 +89,7 @@ test("findings go back to the coder, and the third failure escalates", async () 
   expect(state(s)).toBe("escalated");
   expect(s.runner.agents).toHaveLength(6);
   expect(s.runner.agents[2]?.files["feedback.md"]).toContain("Wrong");
-  expect(s.host.forgeChecks.map((c) => c.passed)).toEqual([false, false, false]);
+  expect(s.host.forgeChecks.map((c) => c.conclusion)).toEqual(["failure", "failure", "failure"]);
   expect(s.host.pulls).toHaveLength(1);
   expect(s.host.posted.map((p) => p.body).join()).not.toMatch(/@everyone|Fixes #9/);
   expect(s.notes).toEqual(["widgets #1 needs help"]);
@@ -194,7 +194,7 @@ test("someone else's commit is kept and reviewed", async () => {
   const theirs = s.origin.push({ "b.txt": "mine\n" }, "forge/1-x");
   await turn(s); await turn(s);
   expect(s.origin.head("forge/1-x")).toBe(theirs);
-  expect(s.host.forgeChecks.at(-1)).toMatchObject({ commit: theirs, passed: true });
+  expect(s.host.forgeChecks.at(-1)).toMatchObject({ commit: theirs, conclusion: "success" });
   expect(state(s)).toBe("ready");
 });
 
@@ -248,4 +248,80 @@ test("stop: nothing starts and nothing is published until start", async () => {
   s.store.unpause("stopped");
   await s.forge.poll();
   expect(s.host.pulls).toHaveLength(1);
+});
+
+const mine = (extra = {}) => {
+  const s = setup();
+  sh(s.origin.work, "push", "-q", "origin", "main:refs/heads/mine");
+  const head = s.origin.push({ "a.txt": "two\n" }, "mine");
+  return { s, head, pull: s.host.person(7, "mine", extra) };
+};
+
+test("a person's pull request is reviewed, returned, and reviewed again after a new commit, and never changed", async () => {
+  const { s, head } = mine();
+  s.runner.next = [reviewed([{ file: "a.txt", line: 1, problem: "Wrong" }]), reviewed()];
+  await turn(s); await turn(s);
+  expect(state(s, 7)).toBe("returned");
+  expect(s.runner.agents[0]?.files["change.diff"]).toContain("+two");
+  await turn(s);
+  expect(s.runner.agents).toHaveLength(1);
+  const next = s.origin.push({ "a.txt": "three\n" }, "mine");
+  await turn(s); await turn(s);
+  expect(state(s, 7)).toBe("ready");
+  expect(s.host.forgeChecks).toEqual([expect.objectContaining({ commit: head, conclusion: "failure" }), expect.objectContaining({ commit: next, conclusion: "success" })]);
+  expect(s.origin.head("mine")).toBe(next);
+  expect(s.notes).toEqual(["widgets #7 has problems to fix", "widgets #7 is ready to merge"]);
+});
+
+test("a person's pull request waits for CI, and failed CI uses no review", async () => {
+  const { s } = mine();
+  s.host.ciDefault = "fail";
+  await turn(s);
+  expect(state(s, 7)).toBe("checking");
+  expect(s.runner.agents).toHaveLength(0);
+});
+
+test("pull requests from outsiders, forks, bots and drafts aren't reviewed", async () => {
+  for (const extra of [{ author: "stranger" }, { local: false }, { isBot: true }, { draft: true }, { base: "other" }]) {
+    const { s } = mine(extra);
+    await turn(s);
+    expect(s.store.items()).toHaveLength(0);
+    expect(s.host.forgeChecks).toHaveLength(0);
+  }
+});
+
+test("the skip label lets each commit through without a review, but only from someone with write access", async () => {
+  const { s, head, pull } = mine();
+  pull.labels = ["forge-skip"];
+  s.host.approvals.set(7, { eventId: 1, actor: "stranger", isBot: false, at: 0 });
+  await turn(s);
+  expect(s.host.forgeChecks).toHaveLength(0);
+  s.host.approvals.set(7, { eventId: 2, actor: "owner", isBot: false, at: 0 });
+  await turn(s); await turn(s);
+  expect(s.host.forgeChecks).toEqual([expect.objectContaining({ commit: head, conclusion: "neutral" })]);
+  expect(s.runner.agents).toHaveLength(0);
+  pull.labels = [];
+  s.runner.next = [reviewed()];
+  await turn(s); await turn(s);
+  expect(state(s, 7)).toBe("ready");
+});
+
+test("skipping during a review stops it", async () => {
+  const { s, pull } = mine();
+  s.host.approvals.set(7, { eventId: 2, actor: "owner", isBot: false, at: 0 });
+  await s.forge.poll();
+  s.runner.next = [async () => { pull.labels = ["forge-skip"]; await s.forge.poll(); return reviewed(); }];
+  await turn(s);
+  expect(s.runner.killed).toHaveLength(1);
+  expect(s.host.forgeChecks.map((c) => c.conclusion)).toEqual(["neutral"]);
+});
+
+test("the Forge's own pull request isn't also picked up as a person's", async () => {
+  const s = setup();
+  s.host.add(1, "x", "y");
+  s.runner.next = [done(good())];
+  await turn(s);
+  s.host.person(50, "forge/1-x");
+  await s.forge.poll();
+  expect(s.store.items()).toHaveLength(1);
 });

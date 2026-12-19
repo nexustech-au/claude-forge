@@ -1,16 +1,16 @@
 /** The workflow. Code decides every transition; a model's output is only ever one of these events. */
 export type State =
-  | "received" | "waiting" | "build" | "blocked" | "checking" | "review" | "ready"
+  | "received" | "waiting" | "build" | "blocked" | "checking" | "review" | "returned" | "ready"
   | "merged" | "stopped" | "escalated";
 
 export type Event =
   | "picked_up" | "text_changed" | "labelled" | "patch_accepted" | "attempt_failed" | "question" | "refused"
-  | "answered" | "ci_passed" | "ci_failed" | "review_passed" | "review_findings" | "new_commit" | "conflict"
+  | "answered" | "ci_passed" | "ci_failed" | "review_passed" | "review_findings" | "returned_to_author" | "new_commit" | "conflict"
   | "merged" | "withdrawn" | "limit_reached";
 
 export interface Step { next: State; failedAttempt?: true }
 
-const ACTIVE: State[] = ["received", "waiting", "build", "blocked", "checking", "review", "ready"];
+const ACTIVE: State[] = ["received", "waiting", "build", "blocked", "checking", "review", "returned", "ready"];
 
 const TABLE: Partial<Record<State, Partial<Record<Event, Step>>>> = {
   received: { picked_up: { next: "build" }, text_changed: { next: "waiting" } },
@@ -32,11 +32,14 @@ const TABLE: Partial<Record<State, Partial<Record<Event, Step>>>> = {
     review_passed: { next: "ready" },
     review_findings: { next: "build", failedAttempt: true },
     attempt_failed: { next: "review", failedAttempt: true },
+    returned_to_author: { next: "returned" },
     new_commit: { next: "checking" },
   },
+  // A person's own pull request, waiting for them to fix it.
+  returned: { new_commit: { next: "checking" } },
   ready: { new_commit: { next: "checking" }, conflict: { next: "build" } },
-  escalated: { labelled: { next: "received" } },
-  stopped: { labelled: { next: "received" } },
+  escalated: { labelled: { next: "received" }, new_commit: { next: "checking" } },
+  stopped: { labelled: { next: "received" }, new_commit: { next: "checking" } },
 };
 
 export const isActive = (s: State): boolean => ACTIVE.includes(s);

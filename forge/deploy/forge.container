@@ -19,6 +19,7 @@ Environment=CONTAINER_HOST=unix:///run/podman.sock TMPDIR=/data
 Secret=forge-coder-key
 Secret=forge-reviewer-key
 Secret=claude-oauth
+Secret=forge-ntfy
 
 [Service]
 Restart=always

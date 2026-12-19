@@ -4,7 +4,9 @@ import { type Event, type State, isActive, step } from "./machine";
 
 export interface Work { tree: string; parents: string[]; conflicts: string[] }
 export interface Item {
-  id: number; repo: string; issue: number; state: State; title: string; text_hash: string; approver: string;
+  id: number; repo: string;
+  /** `issue`: the Forge writes the change. `pull`: a person did, and the Forge only reviews it. Numbers never clash on GitHub. */
+  kind: "issue" | "pull"; issue: number; state: State; title: string; text_hash: string; approver: string;
   label_event: number; round: number; branch: string; pr: number | null; head: string | null;
   work: string | null; feedback: string | null; blocked_at: string | null; attempts: number; runs: number;
 }
@@ -19,7 +21,7 @@ export interface NewAction { kind: ActionKind; run?: string; payload: Record<str
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS item (
-  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL,
+  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'issue', issue INTEGER NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL,
   text_hash TEXT NOT NULL, approver TEXT NOT NULL, label_event INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 1,
   branch TEXT NOT NULL, pr INTEGER, head TEXT, work TEXT, feedback TEXT, blocked_at TEXT,
   attempts INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, UNIQUE (repo, issue));
@@ -45,6 +47,8 @@ export class Store {
     this.db = new Database(path, { create: true, strict: true });
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     this.db.exec(SCHEMA);
+    const columns = this.db.query("PRAGMA table_info(item)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "kind")) this.db.exec("ALTER TABLE item ADD COLUMN kind TEXT NOT NULL DEFAULT 'issue'");
   }
 
   item(id: number): Item { return this.db.query("SELECT * FROM item WHERE id = ?").get(id) as Item; }
@@ -58,6 +62,12 @@ export class Store {
     this.db.query(`INSERT INTO item (repo, issue, state, title, text_hash, approver, label_event, branch)
       VALUES ($repo, $issue, 'received', $title, $text_hash, $approver, $label_event, $branch)`).run(i);
     return this.find(i.repo, i.issue) as Item;
+  }
+
+  addPull(p: { repo: string; number: number; title: string; author: string; branch: string; head: string }): Item {
+    this.db.query(`INSERT INTO item (repo, kind, issue, pr, state, title, text_hash, approver, label_event, branch, head)
+      VALUES ($repo, 'pull', $number, $number, 'checking', $title, '', $author, 0, $branch, $head)`).run(p);
+    return this.find(p.repo, p.number) as Item;
   }
 
   set(id: number, fields: ItemFields): void {
@@ -81,7 +91,7 @@ export class Store {
         this.set(id, { ...fields, attempts });
         this.db.query("UPDATE item SET state = ? WHERE id = ?").run(next, id);
         for (const a of actions) this.queue(id, a);
-        if (next === "escalated" || next === "blocked" || next === "ready") this.queue(id, { kind: "notify", payload: { state: next } });
+        if (next === "escalated" || next === "blocked" || next === "ready" || next === "returned") this.queue(id, { kind: "notify", payload: { state: next } });
         if (next === "escalated") this.queue(id, { kind: "comment", payload: { escalated: true, reason: detail || event } });
       }
       this.db.query("INSERT INTO event (item, name, before, after, detail, at) VALUES (?, ?, ?, ?, ?, ?)").run(id, event, item.state, next, detail.slice(0, 2000), now());

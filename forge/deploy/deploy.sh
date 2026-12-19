@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 tar -cf - package.json bun.lock src roles image deploy Containerfile .containerignore | ssh -o BatchMode=yes "$host" '
   set -euo pipefail
   rm -rf ~/forge-build && mkdir -p ~/forge-build ~/.config/forge ~/.config/containers/systemd && cd ~/forge-build && tar -xf -
-  for s in forge-coder-key forge-reviewer-key claude-oauth; do podman secret inspect "$s" >/dev/null 2>&1 || { echo "Missing podman secret: $s"; exit 1; }; done
+  for s in forge-coder-key forge-reviewer-key claude-oauth forge-ntfy; do podman secret inspect "$s" >/dev/null 2>&1 || { echo "Missing podman secret: $s"; exit 1; }; done
   podman build -q -t localhost/forge-run:latest image
   podman build -q -t localhost/forge:latest .
   [ -f ~/.config/forge/config.json ] || cp deploy/config.example.json ~/.config/forge/config.json

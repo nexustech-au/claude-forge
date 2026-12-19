@@ -1,9 +1,12 @@
 {
   "label": "forge",
+  "skipLabel": "forge-skip",
   "pollSeconds": 60,
   "dataDir": "/data",
   "image": "localhost/forge-run:latest",
   "claudeTokenFile": "/run/secrets/claude-oauth",
+  "ntfyUrl": "https://ntfy.example.com/forge",
+  "ntfyTokenFile": "/run/secrets/forge-ntfy",
   "apps": {
     "coder": { "id": 6298992, "botId": 371090184, "slug": "nexustech-forge-coder", "keyFile": "/run/secrets/forge-coder-key" },
     "reviewer": { "id": 6298995, "botId": 371090226, "slug": "nexustech-forge-reviewer", "keyFile": "/run/secrets/forge-reviewer-key" }

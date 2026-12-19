@@ -33,9 +33,10 @@ if (command === "stop") {
     if (!g) repos.set(r.name, (g = new GitRepo(join(config.dataDir, "git"), r.name, `https://github.com/${r.name}.git`)));
     return g;
   };
+  const ntfyToken = config.ntfyTokenFile ? readFileSync(config.ntfyTokenFile, "utf8").trim() : "";
   const notify = async (title: string, body: string, url?: string) => {
     if (!config.ntfyUrl) return;
-    const r = await fetch(config.ntfyUrl, { method: "POST", body: body || title, headers: { title, ...(url ? { click: url } : {}) }, signal: AbortSignal.timeout(10_000) });
+    const r = await fetch(config.ntfyUrl, { method: "POST", body: body || title, headers: { title, ...(ntfyToken ? { authorization: `Bearer ${ntfyToken}` } : {}), ...(url ? { click: url } : {}) }, signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`ntfy answered ${r.status}`);
   };
   const forge = new Orchestrator({ config, store, host: new GitHub(config.apps), runner: new Podman({ dir: config.dataDir, image: config.image, minutes: config.limits.minutes }), git, claudeToken, log, notify });
