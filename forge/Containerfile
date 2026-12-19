@@ -1,0 +1,14 @@
+# The orchestrator. It reaches podman through the forge user's socket and runs no repository code.
+FROM docker.io/oven/bun:1.4.4
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl tar >/dev/null && rm -rf /var/lib/apt/lists/*
+# The client must match the server's major version, and Debian's doesn't.
+ARG PODMAN=4.9.3
+RUN cd /tmp && base=https://github.com/containers/podman/releases/download/v$PODMAN \
+  && curl -fsSLO $base/podman-remote-static-linux_amd64.tar.gz && curl -fsSL $base/shasums | grep ' podman-remote-static-linux_amd64.tar.gz$' | sha256sum -c - \
+  && tar -xzf podman-remote-static-linux_amd64.tar.gz && install -m 755 bin/podman-remote-static-linux_amd64 /usr/local/bin/podman && rm -rf /tmp/*
+WORKDIR /forge
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production --ignore-scripts
+COPY src ./src
+COPY roles ./roles
+ENTRYPOINT ["bun", "src/main.ts"]

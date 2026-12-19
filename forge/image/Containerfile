@@ -1,0 +1,7 @@
+# The image every run uses. It holds no credentials and no repository.
+FROM docker.io/library/node:22-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates procps ripgrep >/dev/null && rm -rf /var/lib/apt/lists/*
+RUN npm install -g --silent @anthropic-ai/claude-code@2.1.353 bun@1.4.4 && claude --version && bun --version
+COPY entry.ts proxy.ts /forge/
+ENV HOME=/box/home TMPDIR=/box BUN_INSTALL_CACHE_DIR=/box/bun-cache
+ENTRYPOINT ["bun"]

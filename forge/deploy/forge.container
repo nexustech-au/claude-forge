@@ -1,0 +1,28 @@
+[Unit]
+Description=The Forge
+Requires=podman.socket
+After=podman.socket
+
+[Container]
+Image=localhost/forge:latest
+ContainerName=forge
+Exec=run
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+PodmanArgs=--memory=1g --pids-limit=256
+Tmpfs=/tmp
+Volume=forge-data:/data
+Volume=%h/.config/forge/config.json:/etc/forge/config.json:ro
+Volume=%t/podman/podman.sock:/run/podman.sock
+Environment=CONTAINER_HOST=unix:///run/podman.sock TMPDIR=/data
+Secret=forge-coder-key
+Secret=forge-reviewer-key
+Secret=claude-oauth
+
+[Service]
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+{
+  "name": "forge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": { "@nexustech/logger": "2.0.0" },
+  "devDependencies": { "@types/bun": "1.4.5", "typescript": "7.0.2" },
+  "packageManager": "bun@1.4.4"
+}
