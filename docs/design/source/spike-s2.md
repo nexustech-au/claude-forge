@@ -31,7 +31,7 @@ Same day, Claude Code 2.1.353 with the subscription token held as a podman secre
 
 ## Not tested
 
-- A size limit on the work folder. The test used an ordinary folder, which has none.
 - Whether another process in the container can read the token from Claude's own process. Assumed yes.
 - Reaching a usage limit, waiting, and continuing.
-- The orchestrator in a container, holding the podman socket.
+
+The first slice has since run the orchestrator in a container, and keeps each run's files in size-limited memory.

@@ -3,7 +3,7 @@
 **Current round:** 3 (find conflicts), complete.
 **Updated:** 20 December 2026
 
-The Forge itself is not implemented. The three GitHub Apps are registered, and two test rulesets are active on `forge-sandbox`. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
+The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` only. The three GitHub Apps are registered, and two test rulesets are active on `forge-sandbox`. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
 
 ## Coverage
 
@@ -57,7 +57,7 @@ None open.
 | # | Proves | State |
 |---|---|---|
 | S1 | Attribution per App, checks tied to an App, whether App approvals count, whether merging can be limited to the owner | Passed, see [results](source/spike-s1.md) |
-| S2 | Phase isolation and network limits on the NAS, behaviour at a usage limit, resuming in a new container | Isolation run, see [results](source/spike-s2.md). Left: waiting at a usage limit, a size limit on the work folder, the orchestrator in a container |
+| S2 | Phase isolation and network limits on the NAS, behaviour at a usage limit, resuming in a new container | Isolation run, see [results](source/spike-s2.md). The first slice added a size limit on the work folder and runs the orchestrator in a container. Left: reaching a real usage limit |
 | S3 | The same identities on Gitea: bot accounts, merge allowlist | After the first slice |
 
 ## First slice
@@ -70,4 +70,6 @@ QA as a separate role, support, Gitea and the dashboard follow.
 
 ## Next
 
-Build the first slice. This is earlier than CDS allows: no concept has converged, and the scenario and simulation gates haven't run. The owner asked to go ahead, the riskiest parts have been tested, and real runs will settle more than another paper round. Both gates run against the first slice's code before QA, support or Gitea are added.
+The first slice took [a sandbox issue](https://github.com/nexustech-au/forge-sandbox/issues/3) from label to [a reviewed pull request](https://github.com/nexustech-au/forge-sandbox/pull/4) on 20 December 2026, in about three minutes. Before `utilities` joins, it must also review pull requests it didn't write (D18).
+
+It was built earlier than CDS allows: no concept has converged, and the scenario and simulation gates haven't run. The owner asked to go ahead, and the riskiest parts had been tested. Both gates run against the first slice's code before QA, support or Gitea are added.
