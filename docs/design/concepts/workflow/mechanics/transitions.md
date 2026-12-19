@@ -55,6 +55,10 @@ Events come from the git host, a finished run or a limit. A run's result is an e
 
 A run that stops at a usage limit isn't an event. The run stays open and continues later.
 
+## A person's own pull request
+
+The Forge reviews it and never changes it: `checking`, `review`, then `ready` or `returned`. A new commit goes back to `checking` with a fresh allowance of attempts. Failed CI stays in `checking` and uses no review. The `forge-skip` label moves it to `stopped` and posts a neutral check on each commit.
+
 ## Data
 
 One SQLite file, used only by the orchestrator.

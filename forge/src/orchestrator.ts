@@ -20,6 +20,7 @@ const textHash = (i: Issue) => hash(i.title, i.body);
 
 export class Orchestrator {
   private current: { run: string; item: number } | null = null;
+  private skipped = new Set<string>();
   private protection = new Map<string, { at: number; missing: string[] }>();
   constructor(private d: Deps) {}
 
@@ -37,7 +38,8 @@ export class Orchestrator {
     for (const repo of this.d.config.repos) {
       try {
         await this.pickUp(repo);
-        for (const item of this.d.store.active(repo.name)) await this.sync(repo, item);
+        await this.pickUpPulls(repo);
+        for (const item of this.d.store.active(repo.name).filter((i) => i.kind === "issue")) await this.sync(repo, item);
       } catch (e) { this.d.log.warn("Couldn't check a repository", { repo: repo.name, error: String(e) }); }
     }
     await this.publish();
@@ -80,6 +82,44 @@ export class Orchestrator {
       if (!fresh) this.askAgain(item.id);
     }
   }
+  /** Pull requests that people with write access opened themselves. The Forge reviews them but never changes them. */
+  private async pickUpPulls(repo: RepoConfig): Promise<void> {
+    const { store, host, config } = this.d;
+    if (repo.reviewPeople === false || (await this.missing(repo)).length) return;
+    const open = (await host.openPulls(repo.name)).filter((p) => p.base === repo.base);
+    for (const item of store.active(repo.name).filter((i) => i.kind === "pull" && !open.some((p) => p.number === i.issue))) {
+      const pr = await host.pull(repo.name, item.issue);
+      if (!pr.open || pr.merged) store.apply(item.id, pr.merged ? "merged" : "withdrawn", {}, [], pr.head);
+    }
+    const ours = new Set(store.items().filter((i) => i.kind === "issue" && i.repo === repo.name).map((i) => i.pr));
+    for (const p of open) {
+      if (ours.has(p.number)) continue;
+      const item = store.find(repo.name, p.number);
+      if (p.labels.includes(config.skipLabel)) {
+        const by = await host.approval(repo.name, p.number, config.skipLabel);
+        if (!by || by.isBot || !(await host.canWrite(repo.name, by.actor))) continue;
+        if (item) store.apply(item.id, "withdrawn", {}, [], "Skipped by label.");
+        const key = `skip-${p.head}`;
+        if (this.skipped.has(key)) continue;
+        await host.check(repo.name, { commit: p.head, name: "forge/review", conclusion: "neutral", title: "Not reviewed by the Forge", summary: `${by.actor} added the ${config.skipLabel} label.`, key });
+        this.skipped.add(key);
+        continue;
+      }
+      if (p.draft || !p.local || p.isBot || !(await host.canWrite(repo.name, p.author))) continue;
+      if (!item) {
+        store.addPull({ repo: repo.name, number: p.number, title: p.title, author: p.author, branch: p.branch, head: p.head });
+        this.d.log.info("Picked up a pull request", { repo: repo.name, pull: p.number, author: p.author });
+        continue;
+      }
+      // Each commit gets a fresh allowance: the limits are there to stop loops, and only a person pushes here.
+      if (item.head !== p.head || item.state === "stopped") {
+        if (item.state === "checking") store.set(item.id, { head: p.head });
+        else store.apply(item.id, "new_commit", { head: p.head, attempts: 0, runs: 0 }, [], p.head);
+      }
+      const now = store.item(item.id);
+      if (now.state === "checking" && now.head === p.head) await this.readCi(repo, now, p.head);
+    }
+  }
   private askAgain(id: number): void {
     const body = `The text of this issue changed after it was approved. Check it, then remove and re-add the \`${this.d.config.label}\` label to go ahead.`;
     this.d.store.apply(id, "text_changed", {}, [{ kind: "comment", payload: { body } }]);
@@ -118,6 +158,7 @@ export class Orchestrator {
     const checks = (await this.d.host.checks(repo.name, head)).filter((c) => c.app === "github-actions");
     const wanted = repo.ci.map((name) => checks.filter((c) => c.name === name));
     const failed = wanted.flat().filter((c) => c.done && !c.passed);
+    if (failed.length && item.kind === "pull") return; // Its author can see that. A new commit starts again.
     if (failed.length) this.d.store.apply(item.id, "ci_failed", { feedback: `CI failed: ${failed.map((c) => c.name).join(", ")}. The same commands passed with no network before publishing, so look for a difference between the two.` });
     else if (wanted.every((c) => c.length && c.every((x) => x.done))) this.d.store.apply(item.id, "ci_passed");
   }
@@ -166,7 +207,7 @@ export class Orchestrator {
 
   private async describe(repo: RepoConfig, item: Item): Promise<Record<string, string>> {
     const issue = await this.d.host.issue(repo.name, item.issue);
-    if (textHash(issue) !== item.text_hash) throw new Error("The issue changed while a run was being prepared.");
+    if (item.kind === "issue" && textHash(issue) !== item.text_hash) throw new Error("The issue changed while a run was being prepared.");
     const comments = await this.trustedComments(repo, item, "");
     const thread = comments.map((c) => `## Comment from ${c.author}, ${c.at}\n\n${c.body}`).join("\n\n");
     return { "issue.md": `# ${issue.title}\n\n${issue.body}\n\n${thread}`.trim() };
@@ -294,12 +335,13 @@ export class Orchestrator {
     end("done", r.decision, out.usage);
     if (store.item(item.id).head !== input.head) return; // Someone pushed meanwhile: this result is for an old commit.
     const passed = r.decision === "pass";
+    const outcome = passed ? "review_passed" : item.kind === "pull" ? "returned_to_author" : "review_findings";
     const list = r.findings.map((f, n) => `${n + 1}. \`${f.file.replaceAll("`", "")}${f.line ? `:${f.line}` : ""}\`: ${f.problem}`).join("\n");
     const body = `**${passed ? "Passed" : "Needs changes"}**\n\n${forPosting(r.summary, 3000)}${list ? `\n\n${forPosting(list, 12_000)}` : ""}\n\nAutomated, run \`${run.id}\`.`;
     const title = passed ? "Passed" : `${r.findings.length} to fix`;
-    store.apply(item.id, passed ? "review_passed" : "review_findings", { feedback: passed ? null : `The reviewer found problems:\n\n${list}` }, [
+    store.apply(item.id, outcome, { feedback: passed ? null : `The reviewer found problems:\n\n${list}` }, [
       { kind: "review", run: run.id, payload: { commit: input.head, body } },
-      { kind: "check", run: run.id, payload: { commit: input.head, passed, title, summary: `Run ${run.id}` } },
+      { kind: "check", run: run.id, payload: { commit: input.head, conclusion: passed ? "success" : "failure", title, summary: `Run ${run.id}` } },
     ]);
   }
 
@@ -355,13 +397,13 @@ export class Orchestrator {
         return pr.url;
       }
       case "comment": {
-        const body = p.escalated ? `**I've stopped and need a person to look at this.**\n\n${forPosting(String(p.reason), 1500)}\n\nTo try again, remove and re-add the \`${this.d.config.label}\` label. Automated.` : p.body;
+        const body = p.escalated ? `**I've stopped and need a person to look at this.**\n\n${forPosting(String(p.reason), 1500)}\n\nTo try again, ${item.kind === "pull" ? "push a commit" : `remove and re-add the \`${this.d.config.label}\` label`}. Automated.` : p.body;
         return host.comment(repo.name, p.pr && item.pr ? item.pr : item.issue, body, p.key);
       }
       case "review": return item.pr ? host.review(repo.name, item.pr, p.commit, p.body, p.key) : null;
-      case "check": return host.check(repo.name, { commit: p.commit, name: "forge/review", passed: p.passed, title: p.title, summary: p.summary, key: p.key });
+      case "check": return host.check(repo.name, { commit: p.commit, name: "forge/review", conclusion: p.conclusion ?? (p.passed ? "success" : "failure"), title: p.title, summary: p.summary, key: p.key });
       case "notify": {
-        const what: Record<string, string> = { ready: "is ready to merge", blocked: "needs an answer", escalated: "needs help" };
+        const what: Record<string, string> = { ready: "is ready to merge", returned: "has problems to fix", blocked: "needs an answer", escalated: "needs help" };
         await this.d.notify?.(`${item.repo.split("/")[1]} #${item.issue} ${what[p.state] ?? p.state}`, "", `https://github.com/${item.repo}/${item.pr ? `pull/${item.pr}` : `issues/${item.issue}`}`);
         return "";
       }

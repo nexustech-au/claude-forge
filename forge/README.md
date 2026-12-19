@@ -7,6 +7,8 @@ Turns a labelled GitHub issue into a reviewed pull request. You approve the work
 3. When CI passes, the reviewer reads the change and posts the `forge/review` check. Problems go back to the coder, up to three times.
 4. You merge. GitHub lets only an admin do that.
 
+**Your own pull requests** are reviewed too, once CI passes, if you have write access and the branch is in the same repository. The Forge never changes them. Push a commit to get another review, or add the `forge-skip` label to let it through without one. Pull requests from forks and bots need that label.
+
 **To stop an item,** remove the label, or close the issue or the pull request. **To answer a question,** reply on the issue. **To retry,** remove the label and add it again.
 
 ## Run it
@@ -14,7 +16,7 @@ Turns a labelled GitHub issue into a reviewed pull request. You approve the work
 It needs a Linux host with rootless podman 4.9 and a user of its own, without `sudo` and with lingering on.
 
 1. Register the Apps with `bun scripts/register-apps.ts <org>`, and install them on the repositories.
-2. As the Forge's user on the host, store three podman secrets: `forge-coder-key` and `forge-reviewer-key` (the Apps' private keys), and `claude-oauth` (from `claude setup-token`).
+2. As the Forge's user on the host, store four podman secrets: `forge-coder-key` and `forge-reviewer-key` (the Apps' private keys), `claude-oauth` (from `claude setup-token`), and `forge-ntfy` (an ntfy token that can only write to the Forge's topic).
 3. Run `deploy/deploy.sh user@host`. The first run copies `deploy/config.example.json` to `~/.config/forge/config.json` on the host. Edit it there for your own Apps and repositories, and deploy again.
 
 Never set `ANTHROPIC_API_KEY`: the Forge refuses to start, because runs would then be billed per token.
@@ -34,7 +36,6 @@ Then add it to `repos`: `name`, `base`, `verify` (commands that pass with no net
 
 ## Not built yet
 
-- Reviewing pull requests the Forge didn't write, and the `forge-skip` label. Until then, a repository that requires `forge/review` blocks everyone else's pull requests.
 - QA and support roles, Gitea, the dashboard.
 - Deleting old transcripts, and a daily copy of the database.
 

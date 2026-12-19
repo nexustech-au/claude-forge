@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { Config } from "../src/config";
 import { Store } from "../src/db";
 import { GitRepo } from "../src/git";
-import type { Approval, Check, Comment, GitHost, Issue, Pull } from "../src/github";
+import type { Approval, Check, Comment, GitHost, Conclusion, Issue, OpenPull, Pull } from "../src/github";
 import { Orchestrator } from "../src/orchestrator";
 import type { AgentInput, AgentOutcome, Runner } from "../src/runner";
 
@@ -47,8 +47,9 @@ export class FakeHost implements GitHost {
   writers = new Set(["owner"]);
   thread: Comment[] = [];
   pulls: (Pull & { branch: string; body: string; title: string })[] = [];
+  people: OpenPull[] = [];
   posted: { kind: string; n: number; body: string; key: string }[] = [];
-  forgeChecks: { commit: string; passed: boolean; key: string }[] = [];
+  forgeChecks: { commit: string; conclusion: Conclusion; key: string }[] = [];
   ci: Record<string, "pass" | "fail"> = {};
   ciDefault: "pass" | "fail" | null = "pass";
   missing: string[] = [];
@@ -68,6 +69,14 @@ export class FakeHost implements GitHost {
   async canWrite(_: string, login: string) { return this.writers.has(login); }
   async comments() { return this.thread; }
   async pull(_: string, n: number): Promise<Pull> { const p = this.pulls.find((x) => x.number === n) as (typeof this.pulls)[0]; if (p.open) p.head = this.head(p.branch); return { ...p }; }
+  async openPulls() { return this.people.map((p) => ({ ...p, head: this.head(p.branch) })); }
+  /** Opens a person's pull request from a branch that's already pushed. */
+  person(n: number, branch: string, extra: Partial<OpenPull> = {}): OpenPull {
+    const p = { number: n, title: "Mine", author: "owner", isBot: false, branch, base: "main", head: "", labels: [], draft: false, local: true, ...extra };
+    this.people.push(p);
+    this.issues.set(n, { number: n, title: p.title, body: "Why", open: true, labels: [], author: p.author });
+    return p;
+  }
   async openPull(_: string, p: { branch: string; title: string; body: string }) {
     let found = this.pulls.find((x) => x.open && x.branch === p.branch);
     if (!found) { found = { number: 50 + this.pulls.length, open: true, merged: false, head: this.head(p.branch), mergeable: true, url: "pr-url", branch: p.branch, body: p.body, title: p.title }; this.pulls.push(found); }
@@ -76,7 +85,7 @@ export class FakeHost implements GitHost {
   }
   async comment(_: string, n: number, body: string, key: string) { if (!this.posted.some((x) => x.key === key)) this.posted.push({ kind: "comment", n, body, key }); this.maybeFail("comment"); return "link"; }
   async review(_: string, n: number, _commit: string, body: string, key: string) { if (!this.posted.some((x) => x.key === key)) this.posted.push({ kind: "review", n, body, key }); return "link"; }
-  async check(_: string, c: { commit: string; passed: boolean; key: string }) { if (!this.forgeChecks.some((x) => x.key === c.key)) this.forgeChecks.push(c); return "link"; }
+  async check(_: string, c: { commit: string; conclusion: Conclusion; key: string }) { if (!this.forgeChecks.some((x) => x.key === c.key)) this.forgeChecks.push(c); return "link"; }
   async checks(_: string, commit: string): Promise<Check[]> {
     const r = this.ci[commit] ?? this.ciDefault;
     const forged: Check = { name: "test", app: "someone-else", done: true, passed: true };
@@ -102,7 +111,7 @@ export class FakeRunner implements Runner {
 export function setup(files: Record<string, string> = { "a.txt": "one\n" }) {
   const origin = remote(files);
   const config: Config = {
-    label: "forge", pollSeconds: 1, dataDir: origin.root, image: "x", claudeTokenFile: "",
+    label: "forge", skipLabel: "forge-skip", pollSeconds: 1, dataDir: origin.root, image: "x", claudeTokenFile: "",
     apps: { coder: { id: 1, botId: 11, slug: "coder", key: "" }, reviewer: { id: 2, botId: 22, slug: "reviewer", key: "" } },
     roles: { coder: { model: "c", effort: "medium", maxTurns: 9 }, reviewer: { model: "r", effort: "high", maxTurns: 9 } },
     limits: { attempts: 3, runs: 12, minutes: 1 }, repos: [{ name: REPO, base: "main", verify: ["bun test"], ci: ["test"] }],

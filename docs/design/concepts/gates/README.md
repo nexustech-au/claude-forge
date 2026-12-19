@@ -19,7 +19,7 @@ The git host enforces the gates, so a bug in the Forge can't get past them.
 | A person agreed | The owner merges. No role merges |
 
 - **Checks, not approvals.** The reviewer App's approval did not count in [spike S1](../../source/spike-s1.md). A check tied to one App did, and it belongs to one commit.
-- **Pull requests the Forge didn't write** need these checks too. One by someone with write access is reviewed automatically. The `forge-skip` label makes the reviewer App post `forge/review` as neutral instead, saying the Forge didn't review it. A neutral check satisfies a required one ([test](https://github.com/nexustech-au/forge-sandbox/pull/2)). An outsider's gets nothing until someone with write access labels it `forge`.
+- **Pull requests the Forge didn't write** need these checks too. One by someone with write access is reviewed automatically. The `forge-skip` label makes the reviewer App post `forge/review` as neutral instead, saying the Forge didn't review it. A neutral check satisfies a required one ([test](https://github.com/nexustech-au/forge-sandbox/pull/2)). One from an outsider, a fork or a bot isn't reviewed yet, and needs the `forge-skip` label to get through.
 - **If the Forge is off**, the owner turns off the `forge-checks` ruleset. GitHub keeps a history of that.
 - **Release is separate.** A QA pass allows a merge and nothing more. Where merging deploys automatically, merging is the release approval, and the pull request says so.
 - **CI secrets.** The coder's pull requests come from branches in the same repository, so their tests run in CI with whatever secrets that job can see. A repository joins only when its pull request jobs have none.

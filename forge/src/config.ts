@@ -14,16 +14,21 @@ export interface RepoConfig {
   /** Names of the CI checks that must pass before review. */
   ci: string[];
   refusedPaths?: string[];
+  /** Set to false to leave people's own pull requests alone. */
+  reviewPeople?: boolean;
   /** Shown on the pull request, so the owner knows what merging does. */
   mergeNote?: string;
 }
 export interface Config {
   label: string;
+  /** On a pull request, lets it through without a review. */
+  skipLabel: string;
   pollSeconds: number;
   dataDir: string;
   image: string;
   claudeTokenFile: string;
   ntfyUrl?: string;
+  ntfyTokenFile?: string;
   apps: Record<Role, App>;
   roles: Record<Role, RoleConfig>;
   limits: { attempts: number; runs: number; minutes: number };

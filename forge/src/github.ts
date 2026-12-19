@@ -6,6 +6,9 @@ export interface Issue { number: number; title: string; body: string; open: bool
 export interface Approval { eventId: number; actor: string; isBot: boolean; at: number }
 export interface Comment { id: number; author: string; isBot: boolean; body: string; at: string }
 export interface Pull { number: number; open: boolean; merged: boolean; head: string; mergeable: boolean | null; url: string }
+/** An open pull request. `local` means its branch is in the repository itself, not a fork. */
+export interface OpenPull { number: number; title: string; author: string; isBot: boolean; branch: string; base: string; head: string; labels: string[]; draft: boolean; local: boolean }
+export type Conclusion = "success" | "failure" | "neutral";
 export interface Check { name: string; app: string; done: boolean; passed: boolean }
 
 /** What the workflow needs from a git host. GitHub is the only one so far; tests use a fake. */
@@ -17,10 +20,11 @@ export interface GitHost {
   canWrite(repo: string, login: string): Promise<boolean>;
   comments(repo: string, n: number): Promise<Comment[]>;
   pull(repo: string, n: number): Promise<Pull>;
+  openPulls(repo: string): Promise<OpenPull[]>;
   openPull(repo: string, p: { branch: string; base: string; title: string; body: string }): Promise<Pull>;
   comment(repo: string, n: number, body: string, key: string): Promise<string>;
   review(repo: string, n: number, commit: string, body: string, key: string): Promise<string>;
-  check(repo: string, c: { commit: string; name: string; passed: boolean; title: string; summary: string; key: string }): Promise<string>;
+  check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string }): Promise<string>;
   checks(repo: string, commit: string): Promise<Check[]>;
   /** What protection is missing from the base branch. Empty means it's ready. */
   missingProtection(repo: string, base: string): Promise<string[]>;
@@ -119,6 +123,12 @@ export class GitHub implements GitHost {
   }
 
   async pull(repo: string, n: number): Promise<Pull> { return this.toPull(await this.as("coder", repo, "GET", `/pulls/${n}`)); }
+  async openPulls(repo: string): Promise<OpenPull[]> {
+    return (await this.all("reviewer", repo, "/pulls?state=open")).map((p) => ({
+      number: p.number, title: p.title, author: p.user?.login ?? "", isBot: p.user?.type === "Bot", branch: p.head.ref, base: p.base.ref, head: p.head.sha,
+      labels: p.labels.map((l: Json) => l.name), draft: Boolean(p.draft), local: p.head.repo?.full_name === repo,
+    }));
+  }
   async openPull(repo: string, p: { branch: string; base: string; title: string; body: string }): Promise<Pull> {
     const found = await this.as("coder", repo, "GET", `/pulls?state=open&head=${encodeURIComponent(`${repo.split("/")[0]}:${p.branch}`)}`);
     return this.toPull(found[0] ?? await this.as("coder", repo, "POST", "/pulls", { head: p.branch, base: p.base, title: p.title, body: p.body }));
@@ -132,11 +142,11 @@ export class GitHub implements GitHost {
     const found = (await this.all("reviewer", repo, `/pulls/${n}/reviews`)).find((c) => c.user?.type === "Bot" && c.body?.includes(marker(key)));
     return (found ?? await this.as("reviewer", repo, "POST", `/pulls/${n}/reviews`, { commit_id: commit, event: "COMMENT", body: `${body}\n\n${marker(key)}` })).html_url;
   }
-  async check(repo: string, c: { commit: string; name: string; passed: boolean; title: string; summary: string; key: string }): Promise<string> {
+  async check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string }): Promise<string> {
     const list = await this.as("reviewer", repo, "GET", `/commits/${c.commit}/check-runs?per_page=100&check_name=${encodeURIComponent(c.name)}`);
     const found = list.check_runs.find((r: Json) => r.external_id === c.key);
     return (found ?? await this.as("reviewer", repo, "POST", "/check-runs", {
-      name: c.name, head_sha: c.commit, status: "completed", conclusion: c.passed ? "success" : "failure", external_id: c.key, output: { title: c.title, summary: c.summary },
+      name: c.name, head_sha: c.commit, status: "completed", conclusion: c.conclusion, external_id: c.key, output: { title: c.title, summary: c.summary },
     })).html_url;
   }
   async checks(repo: string, commit: string): Promise<Check[]> {
