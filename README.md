@@ -42,12 +42,6 @@ flowchart LR
 | [`docs/design/`](docs/design/README.md) | The design, its decisions, and the tests behind them |
 | [`apps/`](apps) | The GitHub Apps' permissions, registered with [`scripts/register-apps.ts`](scripts/register-apps.ts) |
 
-## Before the Forge
-
-This repository began in 2025 as Claude Agent Orchestra, a webhook server that started Claude Code in tmux. [That code](https://github.com/nexustech-au/claude-orchestra/tree/3c57715647bd19f4944d58cc9c10b6cc9f6bdc14) is still in the history. **Don't deploy it:** text in a GitHub issue can run commands on the server ([details](docs/design/source/existing-code.md)).
-
-If you only want to mention `@claude` on an issue, use [claude-code-action](https://github.com/anthropics/claude-code-action).
-
 ## Licence
 
 [Apache 2.0](LICENSE)

@@ -3,7 +3,7 @@
 **Current round:** 3 (find conflicts), complete.
 **Updated:** 20 December 2026
 
-The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` and `utilities`. The three GitHub Apps are registered, and both rulesets are active on both repositories. The 2025 code has been removed. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
+The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` and `utilities`. The three GitHub Apps are registered, and both rulesets are active on both repositories. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
 
 ## Coverage
 
