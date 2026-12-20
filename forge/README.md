@@ -36,7 +36,6 @@ Then add it to `repos`: `name`, `base`, `verify` (commands that pass with no net
 
 ## Not built yet
 
-- QA and support roles, Gitea, the dashboard.
 - Deleting old transcripts, and a daily copy of the database.
 
 ## Develop
