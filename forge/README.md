@@ -2,7 +2,7 @@
 
 Turns a labelled GitHub issue into a reviewed pull request. You approve the work with a label, and you merge it. Design: [docs/design](../docs/design/README.md).
 
-1. Someone with write access adds the `forge` label to an issue.
+1. Someone with write access adds the `forge` label to an issue. The Forge checks about once a minute, and comments on the issue when it picks it up.
 2. The coder writes the change in a locked-down container. The repository's checks run again with no network, then a pull request opens.
 3. When CI passes, the reviewer reads the change and posts the `forge/review` check. Problems go back to the coder, up to three times.
 4. You merge. GitHub lets only an admin do that.
