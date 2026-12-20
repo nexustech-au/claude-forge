@@ -69,8 +69,9 @@ export class Orchestrator {
       // Edited after the label but before we looked: not the text that was approved.
       const fresh = (await host.editedAt(repo.name, issue.number)) <= a.at;
       const approved = { title: issue.title, text_hash: fresh ? textHash(issue) : "", approver: a.actor, label_event: a.eventId };
+      const tell: NewAction[] = fresh ? [{ kind: "comment", payload: { pickedUp: true } }] : [];
       if (!item) {
-        const added = store.add({ repo: repo.name, issue: issue.number, branch: `forge/${issue.number}-${slug(issue.title)}`, ...approved });
+        const added = store.add({ repo: repo.name, issue: issue.number, branch: `forge/${issue.number}-${slug(issue.title)}`, ...approved }, tell);
         this.d.log.info("Picked up an issue", { repo: repo.name, issue: issue.number, approver: a.actor });
         if (!fresh) this.askAgain(added.id);
         continue;
@@ -78,7 +79,7 @@ export class Orchestrator {
       const open = item.pr ? (await host.pull(repo.name, item.pr)).open : false;
       const round = open ? item.round : item.round + 1;
       const restart = open ? {} : { pr: null, head: null, round, branch: `forge/${issue.number}-${slug(issue.title)}-r${round}` };
-      store.apply(item.id, "labelled", { ...approved, ...restart, work: null, attempts: 0, runs: 0 });
+      store.apply(item.id, "labelled", { ...approved, ...restart, work: null, attempts: 0, runs: 0 }, tell);
       if (!fresh) this.askAgain(item.id);
     }
   }
@@ -119,6 +120,14 @@ export class Orchestrator {
       const now = store.item(item.id);
       if (now.state === "checking" && now.head === p.head) await this.readCi(repo, now, p.head);
     }
+  }
+  /** Worded when it's posted, so it never claims work has started on something that's queued or paused. */
+  private pickedUp(item: Item): string {
+    const { store, config } = this.d;
+    const ahead = (this.current && this.current.item !== item.id) || store.items("review", "build", "received").some((i) => i.id < item.id && this.repo(i.repo));
+    const when = store.pauses().length ? "The Forge is paused at the moment, so I'll start when it resumes."
+      : ahead ? "I'm finishing other work first, then I'll start on this." : "I'm working on it now.";
+    return `**Picked up.** ${when} I'll ${item.pr ? `update pull request #${item.pr}` : "open a pull request"} when the change is ready, or ask here if I have a question. To stop me, remove the \`${config.label}\` label.\n\nAutomated, approved by ${item.approver}.`;
   }
   private askAgain(id: number): void {
     const body = `The text of this issue changed after it was approved. Check it, then remove and re-add the \`${this.d.config.label}\` label to go ahead.`;
@@ -397,7 +406,9 @@ export class Orchestrator {
         return pr.url;
       }
       case "comment": {
-        const body = p.escalated ? `**I've stopped and need a person to look at this.**\n\n${forPosting(String(p.reason), 1500)}\n\nTo try again, ${item.kind === "pull" ? "push a commit" : `remove and re-add the \`${this.d.config.label}\` label`}. Automated.` : p.body;
+        // Out of date if the item has already moved on. An empty link, because null would drop its other actions too.
+        if (p.pickedUp && !["received", "build"].includes(item.state)) return "";
+        const body = p.escalated ? `**I've stopped and need a person to look at this.**\n\n${forPosting(String(p.reason), 1500)}\n\nTo try again, ${item.kind === "pull" ? "push a commit" : `remove and re-add the \`${this.d.config.label}\` label`}. Automated.` : p.pickedUp ? this.pickedUp(item) : p.body;
         return host.comment(repo.name, p.pr && item.pr ? item.pr : item.issue, body, p.key);
       }
       case "review": return item.pr ? host.review(repo.name, item.pr, p.commit, p.body, p.key) : null;

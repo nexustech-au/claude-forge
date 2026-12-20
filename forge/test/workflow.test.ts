@@ -45,6 +45,48 @@ test("an unprotected repository isn't worked on", async () => {
   expect(s.store.items()).toHaveLength(0);
 });
 
+test("picking up an issue says so once, before any work, and again when it's relabelled", async () => {
+  const s = setup();
+  s.host.add(1, "x", "y");
+  s.host.failOnce.add("comment");
+  await s.forge.poll();
+  await s.make().poll();
+  expect(s.runner.agents).toHaveLength(0);
+  expect(s.host.posted).toEqual([expect.objectContaining({ kind: "comment", n: 1, body: expect.stringContaining("working on it now") })]);
+  expect(s.host.posted[0]?.body).toContain("approved by owner");
+  (s.host.issues.get(1) as { labels: string[] }).labels = [];
+  await s.forge.poll();
+  s.host.relabel(1);
+  await s.forge.poll();
+  expect(s.host.posted).toHaveLength(2);
+});
+
+test("the pick-up comment says when work can't start yet", async () => {
+  const s = setup();
+  s.host.add(1, "x", "y");
+  s.host.add(2, "x", "y");
+  await s.forge.poll();
+  expect(s.host.posted.map((p) => [p.n, /working on it now|other work first/.exec(p.body)?.[0]])).toEqual([[1, "working on it now"], [2, "other work first"]]);
+  s.store.pause("usage limit", Date.now() + 60_000);
+  s.host.add(3, "x", "y");
+  await s.forge.poll();
+  expect(s.host.posted[2]?.body).toContain("paused");
+});
+
+test("a late pick-up comment is skipped once the item has moved on", async () => {
+  const s = setup();
+  s.host.add(1, "x", "y");
+  s.host.comment = async () => { throw new Error("GitHub is down"); };
+  await s.forge.poll();
+  const posted: string[] = [];
+  s.host.comment = async (_, _n, body) => { posted.push(body); return "link"; };
+  (s.host.issues.get(1) as { labels: string[] }).labels = [];
+  s.store.apply(1, "withdrawn");
+  await s.forge.poll();
+  expect(posted).toEqual([]);
+  expect(s.store.waitingActions()).toHaveLength(0);
+});
+
 test("text edited after the label waits for approval again", async () => {
   const s = setup();
   s.host.add(1, "x", "y");

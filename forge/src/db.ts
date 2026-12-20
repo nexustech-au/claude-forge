@@ -58,10 +58,14 @@ export class Store {
   }
   active(repo: string): Item[] { return this.items().filter((i) => i.repo === repo && (isActive(i.state) || i.state === "escalated")); }
 
-  add(i: Pick<Item, "repo" | "issue" | "title" | "text_hash" | "approver" | "label_event" | "branch">): Item {
-    this.db.query(`INSERT INTO item (repo, issue, state, title, text_hash, approver, label_event, branch)
-      VALUES ($repo, $issue, 'received', $title, $text_hash, $approver, $label_event, $branch)`).run(i);
-    return this.find(i.repo, i.issue) as Item;
+  add(i: Pick<Item, "repo" | "issue" | "title" | "text_hash" | "approver" | "label_event" | "branch">, actions: NewAction[] = []): Item {
+    return this.db.transaction(() => {
+      this.db.query(`INSERT INTO item (repo, issue, state, title, text_hash, approver, label_event, branch)
+        VALUES ($repo, $issue, 'received', $title, $text_hash, $approver, $label_event, $branch)`).run(i);
+      const item = this.find(i.repo, i.issue) as Item;
+      for (const a of actions) this.queue(item.id, a);
+      return item;
+    }).immediate();
   }
 
   addPull(p: { repo: string; number: number; title: string; author: string; branch: string; head: string }): Item {

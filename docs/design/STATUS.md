@@ -70,6 +70,6 @@ QA as a separate role, support, Gitea and the dashboard follow.
 
 ## Next
 
-The first slice took [a sandbox issue](https://github.com/nexustech-au/forge-sandbox/issues/3) from label to [a reviewed pull request](https://github.com/nexustech-au/forge-sandbox/pull/4) on 20 December 2026, in about three minutes. It also reviews people's own pull requests (D18) and sends alerts through ntfy. `utilities` is next.
+The first slice took [a sandbox issue](https://github.com/nexustech-au/forge-sandbox/issues/3) from label to [a reviewed pull request](https://github.com/nexustech-au/forge-sandbox/pull/4) on 20 December 2026, in about three minutes. It also reviews people's own pull requests (D18) and sends alerts through ntfy. It now works on `utilities` too: [the first issue](https://github.com/nexustech-au/utilities/issues/7) became [a pull request](https://github.com/nexustech-au/utilities/pull/8), and the reviewer sent it back for a slow regular expression.
 
 It was built earlier than CDS allows: no concept has converged, and the scenario and simulation gates haven't run. The owner asked to go ahead, and the riskiest parts had been tested. Both gates run against the first slice's code before QA, support or Gitea are added.
