@@ -1,242 +1,53 @@
-# 🎭 Claude Agent Orchestra
+# The Forge
 
-> [!WARNING]
-> **Don't deploy the code in this repository.** Text in a GitHub issue can run commands on the server ([details](docs/design/source/existing-code.md)). It is being replaced by [the Forge](forge/README.md), designed in [docs/design](docs/design/README.md).
+An AI delivery team for GitHub. Label an issue, and Claude writes the change, a second Claude reviews it, and you decide whether to merge it.
 
-<p align="center">
-  <img src="docs/logo.png" alt="Claude Agent Orchestra" width="200"/>
-</p>
+It's built for [Nexus Technology](https://github.com/nexustech-au)'s own repositories and is at an early stage. You can run it yourself, but expect to read the code.
 
-<p align="center">
-  <strong>Self-hosted autonomous Claude Code agents orchestrated via GitHub webhooks</strong>
-</p>
-
-<p align="center">
-  <a href="#features">Features</a> •
-  <a href="#quick-start">Quick Start</a> •
-  <a href="#usage">Usage</a> •
-  <a href="#architecture">Architecture</a> •
-  <a href="#contributing">Contributing</a>
-</p>
-
----
-
-## 🌟 Features
-
-- **🤖 Autonomous Agents**: Spawn Claude Code agents automatically from GitHub issues and PRs
-- **⚡ Real-time Webhooks**: Instant response to `@claude` mentions via GitHub webhooks
-- **🖥️ Full Workspace**: Each agent gets its own isolated workspace with git, tmux, and full system access
-- **👀 Observable**: Connect to any running agent session with tmux to monitor or interact
-- **🔌 MCP Integration**: Chrome DevTools, filesystem, and GitHub access via Model Context Protocol
-- **🔒 Production Ready**: SSL, rate limiting, signature verification, and comprehensive logging
-- **📊 Monitoring**: Health checks and active agent tracking
-- **🧪 Fully Tested**: Comprehensive test suite with Vitest
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Linux or macOS
-- [Bun](https://bun.sh) >= 1.0
-- [Claude Code](https://docs.claude.com/en/docs/claude-code)
-- [GitHub CLI](https://cli.github.com/)
-- tmux
-- nginx (for production)
-- A domain name (for SSL)
-
-### Installation
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/claude-agent-orchestra.git
-cd claude-agent-orchestra
-
-# Install dependencies
-bun install
-
-# Copy and configure environment
-cp .env.example .env
-nano .env  # Add your API keys and configuration
-
-# Run tests
-bun test
-
-# Deploy
-bun run deploy
+```mermaid
+flowchart LR
+  I[Labelled issue] --> C[Coder writes the change]
+  C --> V[Checks run with no network]
+  V --> P[Pull request and CI]
+  P --> R{Reviewer}
+  R -->|problems| C
+  R -->|passed| M[You merge]
 ```
-### Configuration
-Edit `.env` with your credentials:
-```bash
-# GitHub
-GITHUB_WEBHOOK_SECRET=your_webhook_secret
-GITHUB_TOKEN=ghp_your_token
 
-# Anthropic
-ANTHROPIC_API_KEY=sk-ant-your_key
+## How it works
 
-# Domain
-DOMAIN=claude-agents.yourdomain.com
-```
-### GitHub Webhook Setup
+- **Ordinary code runs the process.** Claude writes and reviews, but can't skip a step.
+- **Each role has its own GitHub App,** so the history shows which one did what. Reviewer can't push, and only an admin can merge.
+- **Each run gets a locked-down container.** It has no GitHub token, and while Claude is working it can reach only the Claude API. Trusted code checks the result before publishing it.
+- **It runs on a Claude subscription,** using `claude -p`, and won't start if an API key is set. At a usage limit it waits for the reset, then carries on.
+- **It reviews your own pull requests too,** unless you tell it not to.
 
-1. Go to your repository → Settings → Webhooks → Add webhook
-2. Payload URL: https://your-domain.com/webhook
-3. Content type: application/json
-4. Secret: (your GITHUB_WEBHOOK_SECRET)
-5. Events:
-   - Issue comments
-   - Pull request review comments
-   - Issues
-   - Pull requests
-6. Save!
+## See it work
 
-## 📖 Usage
-### Triggering Agents
-Simply mention `@claude` in a GitHub issue or PR comment:
-```markdown
-@claude Please refactor the authentication module to use JWT tokens.
-Add comprehensive tests and update the documentation.
-```
-The system will:
+| Request | Result |
+|---|---|
+| [Accept a BSB written with spaces around the hyphen](https://github.com/nexustech-au/utilities/issues/7) | [The pull request](https://github.com/nexustech-au/utilities/pull/8). Reviewer found that the first version was very slow on long input, and Coder fixed it |
 
-1. 🔔 Receive the webhook instantly
-2. 🏗️ Create an isolated workspace
-3. 🤖 Spawn a Claude Code agent in a tmux session
-4. 📝 Post a status comment with connection details
-5. 🚀 Start working autonomously
+## Limits
 
-### Monitoring Agents
-```bash
-# List all active agents
-tmux list-sessions | grep claude-
+- It does one run at a time, across all its repositories. Other work waits its turn.
+- It works only with GitHub, and only with Claude.
+- There is no QA role, support role or dashboard yet.
 
-# Attach to an agent's session
-tmux attach -t claude-issue-42
+## Find your way around
 
-# View logs
-tail -f ~/claude-workspaces/issue-42/claude.log
+| | |
+|---|---|
+| [`forge/`](forge/README.md) | The code, and how to run it and add a repository |
+| [`docs/design/`](docs/design/README.md) | The design, its decisions, and the tests behind them |
+| [`apps/`](apps) | The GitHub Apps' permissions, registered with [`scripts/register-apps.ts`](scripts/register-apps.ts) |
 
-# Check system status
-curl https://your-domain.com/health
-```
-### Management CLI
-```bash
-# Install management script
-chmod +x scripts/claude-manager.sh
-alias claude-manager='./scripts/claude-manager.sh'
+## Before the Forge
 
-# Commands
-claude-manager list          # List active agents
-claude-manager attach issue-42   # Attach to session
-claude-manager logs issue-42     # View logs
-claude-manager kill issue-42     # Kill specific agent
-claude-manager status            # System status
-```
-### Interacting with Agents
-When attached to a tmux session, you can:
+This repository began in 2025 as Claude Agent Orchestra, a webhook server that started Claude Code in tmux. [That code](https://github.com/nexustech-au/claude-orchestra/tree/3c57715647bd19f4944d58cc9c10b6cc9f6bdc14) is still in the history. **Don't deploy it:** text in a GitHub issue can run commands on the server ([details](docs/design/source/existing-code.md)).
 
-- Type messages directly to the agent
-- Provide additional context
-- Answer questions
-- Monitor progress in real-time
+If you only want to mention `@claude` on an issue, use [claude-code-action](https://github.com/anthropics/claude-code-action).
 
-Press `Ctrl+B` then `D` to detach without stopping the agent.
-## 🏗️ Architecture
-```
-┌─────────────────┐
-│  GitHub Webhook │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  Hono Server    │◄─── Rate Limiting
-│  (Bun Runtime)  │◄─── Signature Verification
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│ Agent Spawner   │
-└────────┬────────┘
-         │
-         ├─────────────────┐
-         │                 │
-         ▼                 ▼
-┌─────────────────┐  ┌─────────────────┐
-│  Workspace 1    │  │  Workspace 2    │
-│  ├─ Git Repo    │  │  ├─ Git Repo    │
-│  ├─ Claude Code │  │  ├─ Claude Code │
-│  ├─ MCP Servers │  │  ├─ MCP Servers │
-│  └─ Tmux Session│  │  └─ Tmux Session│
-└─────────────────┘  └─────────────────┘
-```
-### Tech Stack
+## Licence
 
-- Runtime: Bun - Fast, modern JavaScript runtime
-- Framework: Hono - Ultrafast web framework
-- Language: TypeScript - Type safety and great DX
-- Testing: Vitest - Fast unit testing
-- Process Management: systemd - Production service management
-- Session Management: tmux - Multiple persistent terminal sessions
-- Reverse Proxy: nginx - SSL termination and load balancing
-
-## 🧪 Development
-```bash
-# Development mode with hot reload
-bun run dev
-
-# Run tests
-bun test
-
-# Run tests with UI
-bun test:ui
-
-# Coverage report
-bun test:coverage
-
-# Lint
-bun run lint
-
-# Format
-bun run format
-```
-## 🤝 Contributing
-We welcome contributions! Here's how:
-
-1. Fork the repository
-2. Create a feature branch (git checkout -b feature/amazing-feature)
-3. Make your changes
-4. Add tests for new functionality
-5. Ensure tests pass (bun test)
-6. Commit your changes (git commit -m 'Add amazing feature')
-7. Push to the branch (git push origin feature/amazing-feature)
-8. Open a Pull Request
-
-### Development Guidelines
-
-- Write tests for new features
-- Follow TypeScript best practices
-- Update documentation
-- Keep commits atomic and well-described
-- Ensure CI passes before requesting review
-
-## 📝 License
-Apache 2.0 License - see LICENSE file for details
-
-## 🙏 Acknowledgments
-
-- Anthropic for Claude and Claude Code
-- The open source community
-- All contributors
-
-## 📚 Resources
-
-- Blog Post: Building Claude Agent Orchestra
-- API Documentation
-- Architecture Deep Dive
-- Troubleshooting Guide
-
-## 🔗 Links
-
-Documentation
-GitHub
-
-<p align="center">Made with ❤️ by the Claude Agent Orchestra community</p>
+[Apache 2.0](LICENSE)

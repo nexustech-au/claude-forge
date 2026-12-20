@@ -3,7 +3,7 @@
 **Current round:** 3 (find conflicts), complete.
 **Updated:** 20 December 2026
 
-The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` only. The three GitHub Apps are registered, and two test rulesets are active on `forge-sandbox`. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
+The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` and `utilities`. The three GitHub Apps are registered, and both rulesets are active on both repositories. The 2025 code has been removed. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
 
 ## Coverage
 
@@ -64,7 +64,7 @@ None open.
 
 `nexustech-au/utilities`, one run at a time: the owner labels an issue, the coder opens a pull request under its own identity, the reviewer posts a required check, and the owner merges.
 
-It suits the joining checklist: public, its pull request CI has read-only permissions and names no secrets, and publishing to npm is a separate workflow started by a release. It has no protection on `main` yet, and its tests pass without a network ([S2](source/spike-s2.md)).
+It suits the joining checklist: public, its pull request CI has read-only permissions and names no secrets, and publishing to npm is a separate workflow started by a release. Both rulesets protect `main`, and its tests pass without a network ([S2](source/spike-s2.md)).
 
 QA as a separate role, support, Gitea and the dashboard follow.
 
