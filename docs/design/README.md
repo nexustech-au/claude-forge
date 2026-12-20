@@ -18,7 +18,6 @@ Ordinary code runs a state machine over issues and pull requests. At each step i
 | [`source/platform-facts.md`](source/platform-facts.md) | What GitHub, Gitea and Claude Code support, checked on 19 December 2026 |
 | [`source/alternatives.md`](source/alternatives.md) | Why not just use `claude-code-action` |
 | [`source/earlier-design.md`](source/earlier-design.md) | Lessons from the February 2026 design |
-| [`source/existing-code.md`](source/existing-code.md) | What the 2025 code does, and what to keep |
 
 From here on, the concepts are the source of truth. Where they differ from a source, STATUS.md records the decision.
 

@@ -3,7 +3,7 @@
 **Current round:** 3 (find conflicts), complete.
 **Updated:** 20 December 2026
 
-The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` and `utilities`. The three GitHub Apps are registered, and both rulesets are active on both repositories. The 2025 code has been removed. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
+The first slice is built in [`forge/`](../../forge/README.md) and runs on the NAS, for `forge-sandbox` and `utilities`. The three GitHub Apps are registered, and both rulesets are active on both repositories. The NAS has a `forge` user for the runner. No Gitea setting has been changed.
 
 ## Coverage
 
@@ -19,7 +19,7 @@ The first slice is built in [`forge/`](../../forge/README.md) and runs on the NA
 | [capacity](concepts/capacity/README.md) | 🔧 | 🟨 | 🟠 Evolving | 🟡 Partial | Was `budgets`. Wait for the reset, then continue |
 | [run-records](concepts/run-records/README.md) | 🔧 | 🟨 | 🟠 Evolving | 🟡 Partial | Linked to the git host by run id |
 | [human-interaction](concepts/human-interaction/README.md) | 🏘️ | 🟦 | 🟠 Evolving | 🟡 Partial | The issue thread and ntfy |
-| [dashboard](concepts/dashboard/README.md) | 🏗️ | 🟨 | 🔴 Exploring | 🔴 Concept | Its own board, reusing parts of claude-dash. After the first slice |
+| [dashboard](concepts/dashboard/README.md) | 🏗️ | 🟨 | 🔴 Exploring | 🔴 Concept | Out of scope (D19) |
 
 **Level:** 🛣️ Highway, 🔧 Plumbing, 🏘️ Neighborhood, 🏗️ Building.
 **Complexity:** 🟦 Simple, 🟨 Moderate, 🟧 Complex, 🟥 Critical.
@@ -47,6 +47,7 @@ The first slice is built in [`forge/`](../../forge/README.md) and runs on the NA
 | D16 | Two rulesets: checks nobody can bypass, and merging only admins can do | Tested in S1 | Proposed |
 | D17 | The first slice goes label, build, CI, review, merge | Support and QA come later | Proposed |
 | D18 | The Forge reviews pull requests from people with write access, unless labelled `forge-skip` | Answer to Q9 | Owner |
+| D19 | Scope is a simple, deployable tool for one developer. QA and support roles, Gitea, a dashboard, parallel runs and several accounts are out. Replaces D6 and D14 | It should stay easy to run | Owner |
 
 ## Questions for the owner
 
@@ -58,7 +59,7 @@ None open.
 |---|---|---|
 | S1 | Attribution per App, checks tied to an App, whether App approvals count, whether merging can be limited to the owner | Passed, see [results](source/spike-s1.md) |
 | S2 | Phase isolation and network limits on the NAS, behaviour at a usage limit, resuming in a new container | Isolation run, see [results](source/spike-s2.md). The first slice added a size limit on the work folder and runs the orchestrator in a container. Left: reaching a real usage limit |
-| S3 | The same identities on Gitea: bot accounts, merge allowlist | After the first slice |
+| S3 | The same identities on Gitea: bot accounts, merge allowlist | Not needed (D19) |
 
 ## First slice
 
@@ -66,10 +67,10 @@ None open.
 
 It suits the joining checklist: public, its pull request CI has read-only permissions and names no secrets, and publishing to npm is a separate workflow started by a release. Both rulesets protect `main`, and its tests pass without a network ([S2](source/spike-s2.md)).
 
-QA as a separate role, support, Gitea and the dashboard follow.
+Nothing larger is planned (D19). The concepts still describe the wider design, including parts that won't be built here.
 
 ## Next
 
 The first slice took [a sandbox issue](https://github.com/nexustech-au/forge-sandbox/issues/3) from label to [a reviewed pull request](https://github.com/nexustech-au/forge-sandbox/pull/4) on 20 December 2026, in about three minutes. It also reviews people's own pull requests (D18) and sends alerts through ntfy. It now works on `utilities` too: [the first issue](https://github.com/nexustech-au/utilities/issues/7) became [a pull request](https://github.com/nexustech-au/utilities/pull/8), and the reviewer sent it back for a slow regular expression.
 
-It was built earlier than CDS allows: no concept has converged, and the scenario and simulation gates haven't run. The owner asked to go ahead, and the riskiest parts had been tested. Both gates run against the first slice's code before QA, support or Gitea are added.
+It was built earlier than CDS allows: no concept has converged, and the scenario and simulation gates haven't run. The owner asked to go ahead, and the riskiest parts had been tested. Both gates were meant to run before QA, support or Gitea were added, which D19 rules out.
