@@ -1,5 +1,5 @@
 {
-  "name": "Nexustech Forge Coder",
+  "name": "Forge Coder",
   "url": "https://github.com/nexustech-au/claude-forge",
   "description": "Automated. Pushes forge/* branches and opens pull requests for the Forge.",
   "public": false,

@@ -15,9 +15,9 @@ Turns a labelled GitHub issue into a reviewed pull request. You approve the work
 
 It needs a Linux host with rootless podman 4.9 and a user of its own, without `sudo` and with lingering on.
 
-1. Register the Apps with `bun scripts/register-apps.ts <org>`, and install them on the repositories.
+1. Register the Apps with `bun scripts/register-apps.ts <org>`, and install them on the repositories. It prints the `id`, `botId` and `slug` of each, for step 3.
 2. As the Forge's user on the host, store four podman secrets: `forge-coder-key` and `forge-reviewer-key` (the Apps' private keys), `claude-oauth` (from `claude setup-token`), and `forge-ntfy` (an ntfy token that can only write to the Forge's topic).
-3. Run `deploy/deploy.sh user@host`. The first run copies `deploy/config.example.json` to `~/.config/forge/config.json` on the host. Edit it there for your own Apps and repositories, and deploy again.
+3. Run `deploy/deploy.sh user@host`. The first run only puts an example at `~/.config/forge/config.json` on the host. Fill in your own Apps, repositories and ntfy address there, then run it again to start the Forge.
 
 Never set `ANTHROPIC_API_KEY`: the Forge refuses to start, because runs would then be billed per token.
 

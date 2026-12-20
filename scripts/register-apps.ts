@@ -47,6 +47,8 @@ async function home(): Promise<Response> {
   let body = `<h1>Register the Forge's GitHub Apps</h1><p>Owner: <b>${escapeHtml(org)}</b>. Register each App, then install it on the test repository only.</p>`;
   for (const role of ROLES) {
     const manifest = await Bun.file(new URL(`../apps/${role}.json`, import.meta.url)).json();
+    // App names are unique across GitHub, and at most 34 characters.
+    manifest.name = `${org.slice(0, 33 - manifest.name.length)} ${manifest.name}`;
     const permissions = Object.entries(manifest.default_permissions).map(([k, v]) => `${k}: ${v}`).join(", ");
     body += `<section><h2>${escapeHtml(manifest.name)}</h2><p>${escapeHtml(permissions)}</p>`;
     if (await exists(join(keyDir, `${role}.json`))) {
@@ -80,12 +82,15 @@ async function callback(url: URL): Promise<Response> {
   // The client and webhook secrets in the reply aren't needed, so they aren't kept.
   const app = (await res.json()) as { id: number; slug: string; pem: string; owner?: { login?: string } };
   await writeFile(join(keyDir, `${role}.pem`), app.pem, { mode: 0o600, flag: "wx" });
+  // The key is already safe, and GitHub gives it only once, so a failed lookup here isn't fatal.
+  const bot = await fetch(`https://api.github.com/users/${encodeURIComponent(`${app.slug}[bot]`)}`, { headers: { "user-agent": "forge-register-apps" } })
+    .then(async (r) => (r.ok ? ((await r.json()) as { id: number }).id : null), () => null);
   await writeFile(
     join(keyDir, `${role}.json`),
-    `${JSON.stringify({ role, id: app.id, slug: app.slug, owner: app.owner?.login }, null, 2)}\n`,
+    `${JSON.stringify({ role, id: app.id, botId: bot, slug: app.slug, owner: app.owner?.login }, null, 2)}\n`,
     { mode: 0o600, flag: "wx" },
   );
-  console.log(`registered ${role}: ${app.slug} (id ${app.id})`);
+  console.log(`registered ${role}: "id": ${app.id}, "botId": ${bot ?? `(see "id" at https://api.github.com/users/${app.slug}%5Bbot%5D)`}, "slug": "${app.slug}"`);
   return Response.redirect(`${origin}/`, 303);
 }
 

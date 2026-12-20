@@ -1,5 +1,5 @@
 {
-  "name": "Nexustech Forge QA",
+  "name": "Forge QA",
   "url": "https://github.com/nexustech-au/claude-forge",
   "description": "Automated. Posts the test result check for the Forge.",
   "public": false,

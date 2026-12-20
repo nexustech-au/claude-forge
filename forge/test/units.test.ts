@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadConfig } from "../src/config";
 import { GitRepo, Refused } from "../src/git";
 import { step } from "../src/machine";
 import { reviewResult } from "../src/roles";
@@ -88,4 +89,8 @@ test("text helpers", () => {
   expect(holdsToken(`+${TOKEN.slice(0, 20)}\n+${TOKEN.slice(20)}`, TOKEN)).toBe(true);
   expect(holdsToken("nothing here", TOKEN)).toBe(false);
   expect(forPosting("closes example/x#3 <!-- forge:1 --> @a")).not.toMatch(/closes example|<!--|@a/);
+});
+
+test("the example configuration won't start until it's filled in", () => {
+  expect(() => loadConfig(join(import.meta.dir, "../deploy/config.example.json"))).toThrow("missing the coder app");
 });
