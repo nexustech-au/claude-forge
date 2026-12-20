@@ -8,8 +8,8 @@
   "ntfyUrl": "https://ntfy.example.com/forge",
   "ntfyTokenFile": "/run/secrets/forge-ntfy",
   "apps": {
-    "coder": { "id": 6298992, "botId": 371090184, "slug": "nexustech-forge-coder", "keyFile": "/run/secrets/forge-coder-key" },
-    "reviewer": { "id": 6298995, "botId": 371090226, "slug": "nexustech-forge-reviewer", "keyFile": "/run/secrets/forge-reviewer-key" }
+    "coder": { "id": 0, "botId": 0, "slug": "your-org-forge-coder", "keyFile": "/run/secrets/forge-coder-key" },
+    "reviewer": { "id": 0, "botId": 0, "slug": "your-org-forge-reviewer", "keyFile": "/run/secrets/forge-reviewer-key" }
   },
   "roles": {
     "coder": { "model": "claude-opus-5-5", "effort": "medium", "maxTurns": 60 },
@@ -17,6 +17,13 @@
   },
   "limits": { "attempts": 3, "runs": 12, "minutes": 45 },
   "repos": [
-    { "name": "nexustech-au/forge-sandbox", "base": "main", "verify": ["bun test"], "ci": ["test"], "mergeNote": "Merging doesn't deploy anything." }
+    {
+      "name": "your-org/your-repo",
+      "base": "main",
+      "prepare": "bun install --frozen-lockfile --ignore-scripts",
+      "verify": ["bun test"],
+      "ci": ["test"],
+      "mergeNote": "Merging doesn't deploy anything."
+    }
   ]
 }

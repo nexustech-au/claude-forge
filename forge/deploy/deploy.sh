@@ -7,10 +7,15 @@ cd "$(dirname "$0")/.."
 tar -cf - package.json bun.lock src roles image deploy Containerfile .containerignore | ssh -o BatchMode=yes "$host" '
   set -euo pipefail
   rm -rf ~/forge-build && mkdir -p ~/forge-build ~/.config/forge ~/.config/containers/systemd && cd ~/forge-build && tar -xf -
+  if [ ! -f ~/.config/forge/config.json ]; then
+    cp deploy/config.example.json ~/.config/forge/config.json
+    rm -rf ~/forge-build
+    echo "Nothing started yet. Fill in ~/.config/forge/config.json on the host, then run this again."
+    exit 0
+  fi
   for s in forge-coder-key forge-reviewer-key claude-oauth forge-ntfy; do podman secret inspect "$s" >/dev/null 2>&1 || { echo "Missing podman secret: $s"; exit 1; }; done
   podman build -q -t localhost/forge-run:latest image
   podman build -q -t localhost/forge:latest .
-  [ -f ~/.config/forge/config.json ] || cp deploy/config.example.json ~/.config/forge/config.json
   cp deploy/forge.container ~/.config/containers/systemd/
   systemctl --user daemon-reload
   systemctl --user enable --now podman.socket
