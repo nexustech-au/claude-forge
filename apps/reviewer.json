@@ -1,6 +1,6 @@
 {
   "name": "Nexustech Forge Reviewer",
-  "url": "https://github.com/nexustech-au/claude-orchestra",
+  "url": "https://github.com/nexustech-au/claude-forge",
   "description": "Automated. Posts review findings and the review check for the Forge.",
   "public": false,
   "default_permissions": { "contents": "read", "pull_requests": "write", "checks": "write" }
