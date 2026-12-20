@@ -1,6 +1,6 @@
 # The 2025 code
 
-About 1,050 lines of TypeScript on Bun and Hono, last changed in October 2025. A GitHub webhook containing `@claude` creates a workspace, starts Claude Code in tmux, and posts a comment. Read on 19 December 2026; not run, and its tests were not run.
+About 1,050 lines of TypeScript on Bun and Hono, last changed in October 2025. A GitHub webhook containing `@claude` creates a workspace, starts Claude Code in tmux, and posts a comment. Read on 19 December 2026; not run, and its tests were not run. It has since been removed; the paths below are in [its last version](https://github.com/nexustech-au/claude-orchestra/tree/3c57715647bd19f4944d58cc9c10b6cc9f6bdc14).
 
 ## Don't deploy it
 
