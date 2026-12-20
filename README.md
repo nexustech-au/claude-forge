@@ -34,6 +34,12 @@ flowchart LR
 - One run at a time, across all its repositories. Other work waits its turn.
 - GitHub and Claude only. No dashboard: you work from issues, pull requests and alerts.
 
+## What you need
+
+- **A GitHub organisation.** Personal accounts aren't supported. If you work alone, [create a free organisation](https://docs.github.com/en/organizations/collaborating-with-groups-in-organizations/creating-a-new-organization-from-scratch) and publish your projects under it.
+- **Public repositories,** or a paid GitHub plan for private ones. The rules that stop unreviewed merges need it.
+- **A Claude subscription,** and a Linux host that runs containers.
+
 ## Find your way around
 
 | | |
@@ -41,6 +47,7 @@ flowchart LR
 | [`forge/`](forge/README.md) | The code, and how to run it and add a repository |
 | [`docs/design/`](docs/design/README.md) | The design, its decisions, and the tests behind them |
 | [`apps/`](apps) | The GitHub Apps' permissions, registered with [`scripts/register-apps.ts`](scripts/register-apps.ts) |
+| [`scripts/setup-repo.ts`](scripts/setup-repo.ts) | Adds the branch rules and labels to a repository |
 
 ## Licence
 

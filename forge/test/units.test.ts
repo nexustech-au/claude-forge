@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config";
 import { GitRepo, Refused } from "../src/git";
+import { GitHub } from "../src/github";
 import { step } from "../src/machine";
 import { reviewResult } from "../src/roles";
 import { readStream } from "../src/runner";
 import { forPosting, holdsToken, slug } from "../src/text";
+import { rulesets } from "../../scripts/setup-repo";
 import { TOKEN, patch, remote, sh } from "./fakes";
 
 async function repo(files: Record<string, string> = { "a.txt": "one\n" }) {
@@ -93,4 +95,18 @@ test("text helpers", () => {
 
 test("the example configuration won't start until it's filled in", () => {
   expect(() => loadConfig(join(import.meta.dir, "../deploy/config.example.json"))).toThrow("missing the coder app");
+});
+
+test("the rulesets the setup script adds are the ones the Forge asks for", async () => {
+  let rules: unknown[] = [];
+  const api = Bun.serve({ port: 0, fetch: () => Response.json(rules) });
+  const app = { id: 7, botId: 1, slug: "x", key: "" };
+  const github = new GitHub({ coder: app, reviewer: app }, `http://localhost:${api.port}`);
+  github.token = async () => "t";
+  expect(await github.missingProtection("a/b", "main")).toHaveLength(4);
+  rules = rulesets(["test"], 7).flatMap((r) => r.rules);
+  expect(await github.missingProtection("a/b", "main")).toEqual([]);
+  rules = rulesets(["test"], 8).flatMap((r) => r.rules);
+  expect(await github.missingProtection("a/b", "main")).toHaveLength(1);
+  await api.stop(true);
 });

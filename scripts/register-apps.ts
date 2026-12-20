@@ -10,12 +10,17 @@ import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const ROLES = ["coder", "reviewer", "qa"] as const;
+const ROLES = ["coder", "reviewer"] as const;
 type Role = (typeof ROLES)[number];
 
 const org = process.argv[2] ?? "";
 if (!/^[a-z0-9-]+$/i.test(org)) {
   console.error("usage: bun scripts/register-apps.ts <github-org>");
+  process.exit(1);
+}
+const account = await fetch(`https://api.github.com/users/${org}`, { headers: { "user-agent": "forge-register-apps" } }).then((r) => r.json() as Promise<{ type?: string }>, () => null);
+if (account?.type === "User") {
+  console.error(`${org} is a personal account. The Forge needs an organisation: create a free one, and keep your repositories there.`);
   process.exit(1);
 }
 const port = Number(process.env.PORT ?? 7391);
