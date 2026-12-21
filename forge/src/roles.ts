@@ -15,7 +15,17 @@ export const SCHEMAS = {
       findings: { type: "array", items: { type: "object", additionalProperties: false, required: ["file", "problem"], properties: { file: text, line: { type: "integer" }, problem: text } } },
     },
   },
+  release: {
+    type: "object", additionalProperties: false, required: ["notes"],
+    properties: { notes: { ...text, description: "The release notes, in Markdown" } },
+  },
 } as const;
+
+/** Release notes, or null if they're missing or too long to be notes. */
+export function releaseResult(v: unknown): string | null {
+  const n = str((v as Record<string, unknown> | null)?.notes).trim();
+  return n && n.length <= 5000 ? n : null;
+}
 
 export interface CoderResult { outcome: "done" | "question"; title: string; summary: string; testing: string; question: string }
 export interface ReviewResult { decision: "pass" | "findings"; summary: string; findings: { file: string; line: number | null; problem: string }[] }

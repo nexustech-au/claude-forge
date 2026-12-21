@@ -51,3 +51,18 @@ export function step(state: State, event: Event): Step | null {
   if (event === "limit_reached") return isActive(state) ? { next: "escalated" } : null;
   return TABLE[state]?.[event] ?? null;
 }
+
+/** A release, from the label on a pull request to the publish workflow's result. */
+export type ReleaseState = "planned" | "invalid" | "merged" | "noted" | "released" | "done" | "failed" | "withdrawn";
+
+const RELEASE: Record<ReleaseState, ReleaseState[]> = {
+  planned: ["planned", "invalid", "merged", "failed", "withdrawn"],
+  invalid: ["planned", "invalid", "failed", "withdrawn"],
+  withdrawn: ["planned", "invalid"],
+  merged: ["noted", "failed"],
+  noted: ["released", "failed"],
+  released: ["done", "failed"],
+  done: [],
+  failed: [],
+};
+export const canMove = (from: ReleaseState, to: ReleaseState): boolean => RELEASE[from].includes(to);

@@ -21,6 +21,7 @@ flowchart LR
 - **Each run gets a locked-down container.** It has no GitHub token, and while Claude is working it can reach only the Claude API. Trusted code checks the result before publishing it.
 - **It runs on a Claude subscription,** using `claude -p`, and won't start if an API key is set. At a usage limit it waits for the reset, then carries on.
 - **It reviews your own pull requests too,** unless you tell it not to.
+- **It can release them.** Label a pull request with a version level before you merge, and the Forge bumps the version, writes the notes and starts your publish workflow.
 
 ## See it work
 

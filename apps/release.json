@@ -1,0 +1,7 @@
+{
+  "name": "Forge Release",
+  "url": "https://github.com/nexustech-au/claude-forge",
+  "description": "Automated. Adds version commits, creates GitHub releases and reports on their publish workflow for the Forge.",
+  "public": false,
+  "default_permissions": { "contents": "write", "pull_requests": "write", "checks": "write", "actions": "read" }
+}

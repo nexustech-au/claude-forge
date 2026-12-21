@@ -4,9 +4,9 @@ The Forge turns labelled GitHub issues into reviewed pull requests. Start with `
 
 ## Layout
 
-- `forge/src/`: `machine.ts` (every state change), `db.ts` (SQLite), `orchestrator.ts` (the process), `git.ts` (checks and publishes patches), `github.ts`, `runner.ts` (podman), `roles.ts`
+- `forge/src/`: `machine.ts` (every state change), `db.ts` (SQLite), `orchestrator.ts` (the process), `release.ts` (versions and tags), `git.ts` (checks and publishes patches), `github.ts`, `runner.ts` (podman), `roles.ts`
 - `forge/image/`: the container each run uses, and its network proxy
-- `forge/roles/`: the instructions Coder and Reviewer get
+- `forge/roles/`: the instructions Coder, Reviewer and Release get
 - `forge/test/`: tests with real git repositories and stand-ins for GitHub, podman and Claude
 - `docs/design/`: the design; read `CONVENTIONS.md` there before editing it
 

@@ -1,10 +1,11 @@
 import type { Logger } from "@nexustech/logger";
-import type { Config, RepoConfig, Role } from "./config";
-import type { Action, Item, NewAction, Run, Store, Work } from "./db";
+import type { Config, RepoConfig } from "./config";
+import type { Action, Item, NewAction, Release, Run, Store, Work } from "./db";
 import { BadPatch, type GitRepo, Refused } from "./git";
-import type { GitHost, Issue } from "./github";
+import type { GitHost, Issue, OpenPull } from "./github";
 import { isActive } from "./machine";
-import { SCHEMAS, coderResult, instructions, reviewResult } from "./roles";
+import { type Planned, PlanError, bump, levelFrom, packageDirs, readManifest, setLockVersion, setManifestVersion, tagFor } from "./release";
+import { SCHEMAS, coderResult, instructions, releaseResult, reviewResult } from "./roles";
 import type { Runner } from "./runner";
 import { forPosting, hash, holdsToken, slug } from "./text";
 
@@ -16,12 +17,15 @@ export interface Deps {
 
 const MAX_TRIES = 10;
 const FAULT_PAUSE = 10 * 60_000;
+/** How long to wait for the release workflow before saying it didn't finish. */
+const RELEASE_WAIT = 6 * 3600_000;
 const textHash = (i: Issue) => hash(i.title, i.body);
 
 export class Orchestrator {
   private current: { run: string; item: number } | null = null;
   private skipped = new Set<string>();
   private protection = new Map<string, { at: number; missing: string[] }>();
+  private posted = new Set<string>();
   constructor(private d: Deps) {}
 
   private repo(name: string): RepoConfig | undefined { return this.d.config.repos.find((r) => r.name === name); }
@@ -40,6 +44,7 @@ export class Orchestrator {
         await this.pickUp(repo);
         await this.pickUpPulls(repo);
         for (const item of this.d.store.active(repo.name).filter((i) => i.kind === "issue")) await this.sync(repo, item);
+        if (repo.release && this.d.config.apps.release) await this.releases(repo);
       } catch (e) { this.d.log.warn("Couldn't check a repository", { repo: repo.name, error: String(e) }); }
     }
     await this.publish();
@@ -113,7 +118,8 @@ export class Orchestrator {
         continue;
       }
       // Each commit gets a fresh allowance: the limits are there to stop loops, and only a person pushes here.
-      if (item.head !== p.head || item.state === "stopped") {
+      if (item.state !== "stopped" && this.isBump(repo.name, p.head, item.head)) store.set(item.id, { head: p.head });
+      else if (item.head !== p.head || item.state === "stopped") {
         if (item.state === "checking") store.set(item.id, { head: p.head });
         else store.apply(item.id, "new_commit", { head: p.head, attempts: 0, runs: 0 }, [], p.head);
       }
@@ -143,7 +149,8 @@ export class Orchestrator {
       if (pr.merged) { store.apply(id, "merged", {}, [], pr.head); return; }
       if (!pr.open) { store.apply(id, "withdrawn", {}, [], "The pull request was closed."); return; }
       const item = store.item(id);
-      if (!unpublished && pr.head !== item.head) {
+      if (!unpublished && pr.head !== item.head && this.isBump(repo.name, pr.head, item.head)) store.set(id, { head: pr.head });
+      else if (!unpublished && pr.head !== item.head) {
         // GitHub can briefly report the commit before ours, so wait for the next look before reading its checks.
         if (item.state === "checking") { store.set(id, { head: pr.head, work: null }); return; }
         else store.apply(id, "new_commit", { head: pr.head, work: null }, [], pr.head);
@@ -194,11 +201,13 @@ export class Orchestrator {
       store.endRun(r.id, "failed", "No longer needed.");
       this.d.runner.forget(r.id);
     }
+    const merged = store.releases().find((r) => r.state === "merged" && this.repo(r.repo));
+    if (merged) { await this.writeNotes(merged); return true; }
     const busy = new Set(store.waitingActions().filter((a) => a.kind !== "notify").map((a) => a.item));
     const item = store.items("review", "build", "received").find((i) => this.repo(i.repo) && !busy.has(i.id));
     if (!item) return false;
     if (item.state === "received") store.apply(item.id, "picked_up", { blocked_at: null });
-    const role: Role = item.state === "review" ? "reviewer" : "coder";
+    const role = item.state === "review" ? "reviewer" : "coder";
     try {
       const input = role === "coder" ? await this.coderInput(item) : await this.reviewerInput(item);
       const c = this.d.config.roles[role];
@@ -253,7 +262,7 @@ export class Orchestrator {
   private async go(item: Item, run: Run, input: Input, resume: boolean): Promise<void> {
     const { store, runner, config, log } = this.d;
     const repo = this.repo(item.repo) as RepoConfig;
-    const role = run.role as Role;
+    const role = run.role as "coder" | "reviewer";
     this.current = { run: run.id, item: item.id };
     log.info("Run started", { run: run.id, role, repo: repo.name, issue: item.issue, resume });
     const end = (status: Run["status"], outcome: string, usage: unknown = null) => { store.endRun(run.id, status, outcome, usage); log.info("Run ended", { run: run.id, role, status, outcome: outcome.slice(0, 200) }); };
@@ -357,8 +366,223 @@ export class Orchestrator {
   private async stopStaleRun(): Promise<void> {
     if (!this.current) return;
     const role = this.d.store.run(this.current.run).role;
+    if (role === "release") return; // Short, and nothing else depends on it.
     const stopped = this.d.store.pauses().some((p) => p.reason === "stopped");
     if (stopped || this.d.store.item(this.current.item).state !== (role === "coder" ? "build" : "review")) await this.d.runner.kill(this.current.run);
+  }
+
+  // ---- Releases ----
+
+  /** True when `head` is the version commit the Forge added on top of `prev`, which changes nothing a review looked at. */
+  private isBump(repo: string, head: string, prev: string | null): boolean {
+    return !!prev && this.d.store.releases(repo).some((r) => r.bump === head && r.bump_parent === prev);
+  }
+
+  private async releases(repo: RepoConfig): Promise<void> {
+    const { store, host } = this.d;
+    const open = (await host.openPulls(repo.name)).filter((p) => p.base === repo.base);
+    for (const p of open) await this.planRelease(repo, p);
+    for (const r of store.releases(repo.name)) {
+      if (["planned", "invalid"].includes(r.state) && !open.some((p) => p.number === r.pr)) await this.afterMerge(repo, r);
+      else if (r.state === "noted") this.publishRelease(repo, r);
+      else if (r.state === "released") await this.watchRelease(repo, r);
+    }
+  }
+
+  /** The item a release's runs and actions belong to: the Forge's own pull request, or a person's. */
+  private itemFor(repo: RepoConfig, p: OpenPull): Item {
+    const { store } = this.d;
+    return store.items().find((i) => i.repo === repo.name && i.pr === p.number)
+      ?? store.addPull({ repo: repo.name, number: p.number, title: p.title, author: p.author, branch: p.branch, head: p.head }, "stopped");
+  }
+
+  /** Before the merge: check the label, add the version commit, and say what will be released. */
+  private async planRelease(repo: RepoConfig, p: OpenPull): Promise<void> {
+    const { store, host, config } = this.d;
+    const prefix = config.releaseLabel ?? "forge-release:";
+    const level = levelFrom(p.labels, prefix);
+    let row = store.findRelease(repo.name, p.number);
+    if (level === null) {
+      if (row && ["planned", "invalid"].includes(row.state)) store.moveRelease(row.id, "withdrawn", { detail: "The release label was removed." });
+      return;
+    }
+    if (row && !["planned", "invalid", "withdrawn"].includes(row.state)) return;
+    const label = typeof level === "string" ? `${prefix}${level}` : (p.labels.find((l) => l.startsWith(prefix)) as string);
+    const a = await host.approval(repo.name, p.number, label);
+    if (!a || a.isBot || !(await host.canWrite(repo.name, a.actor))) return;
+    const item = this.itemFor(repo, p);
+    row ??= store.addRelease({ repo: repo.name, pr: p.number, item: item.id, level: String(typeof level === "string" ? level : "?"), approver: a.actor });
+    if (store.waitingActions().some((x) => x.item === item.id && x.kind === "push")) return;
+    const git = this.d.git(repo);
+    let plan: Planned[];
+    try {
+      if (level instanceof PlanError) throw level;
+      if (!p.local) throw new PlanError("It comes from a fork, so the Forge can't add the version change to it.");
+      await git.fetch(await host.token("release", repo.name));
+      plan = this.plan(repo, git.commitOf(repo.base), p.head, level);
+      for (const x of plan) if (await host.tagExists(repo.name, x.tag)) throw new PlanError(`The tag \`${x.tag}\` already exists. Change the label, or release the newer version first.`);
+    } catch (e) {
+      if (!(e instanceof PlanError)) throw e;
+      store.moveRelease(row.id, "invalid", { detail: e.message, approver: a.actor });
+      await this.releaseCheck(repo, p.head, "failure", "Can't be released", e.message);
+      return;
+    }
+    const edits = this.versionEdits(git, p.head, plan);
+    const fields = { level: level as string, approver: a.actor, plan: JSON.stringify(plan), detail: null };
+    if (Object.keys(edits).length) {
+      const app = config.apps.release as NonNullable<typeof config.apps.release>;
+      const what = plan.map((x) => `${x.name} ${x.to}`).join(", ");
+      const commit = git.commit(git.writeFiles(git.treeOf(p.head), edits), [p.head], `Release ${what}\n\nForge-Release: ${level}\nForge-Approved-By: ${a.actor}\n`, { name: `${app.slug}[bot]`, email: `${app.botId}+${app.slug}[bot]@users.noreply.github.com` });
+      store.moveRelease(row.id, "planned", { ...fields, bump: commit, bump_parent: p.head }, [{ kind: "push", payload: { commit, branch: p.branch } }]);
+      return;
+    }
+    store.moveRelease(row.id, "planned", fields);
+    const list = plan.map((x) => `- ${x.name} ${x.from === x.to ? x.to : `${x.from} → ${x.to}`}, tagged \`${x.tag}\``).join("\n");
+    await this.releaseCheck(repo, p.head, "success", plan.length === 1 ? `Releases ${plan[0]?.name} ${plan[0]?.to}` : `Releases ${plan.length} packages`, `When this is merged, the Forge will release:\n\n${list}\n\nIt starts the \`${repo.release?.workflow}\` workflow.`);
+    const fresh = store.findRelease(repo.name, p.number) as Release;
+    if (fresh.bump === p.head && fresh.bump_parent) await this.carryReview(repo, fresh.bump_parent, p.head);
+  }
+
+  /** The packages a pull request changes, and the version each will have. */
+  private plan(repo: RepoConfig, main: string, head: string, level: "patch" | "minor" | "major"): Planned[] {
+    const git = this.d.git(repo);
+    const changed = git.changes(git.mergeBase(main, head), head).map((c) => c.path);
+    const plan: Planned[] = [];
+    for (const d of packageDirs(repo.release as NonNullable<RepoConfig["release"]>, git.paths(head))) {
+      if (!changed.some((f) => f.startsWith(`${d.dir}/`))) continue;
+      const now = readManifest(d.manifest, git.fileAt(head, d.manifest) as string);
+      const before = git.fileAt(main, d.manifest);
+      const from = before ? readManifest(d.manifest, before).version : now.version;
+      const to = before ? bump(from, level) : now.version;
+      plan.push({ dir: d.dir, manifest: d.manifest, name: now.name, from, to, tag: tagFor(d.tag, d.dir, to) });
+    }
+    if (!plan.length) throw new PlanError("It doesn't change any package that this repository releases.");
+    return plan;
+  }
+
+  /** The manifests and lockfile entries to change so each package has its new version. */
+  private versionEdits(git: GitRepo, head: string, plan: Planned[]): Record<string, string> {
+    const files: Record<string, string> = {};
+    for (const x of plan) {
+      const text = git.fileAt(head, x.manifest) as string;
+      const cur = readManifest(x.manifest, text).version;
+      if (cur === x.to) continue;
+      files[x.manifest] = setManifestVersion(x.manifest, text, cur, x.to);
+      const lock = x.manifest.endsWith("package.json") ? "bun.lock" : "Cargo.lock";
+      const before = files[lock] ?? git.fileAt(head, lock);
+      if (before === null) continue;
+      const after = setLockVersion(lock, before, { dir: x.dir, name: x.name, from: cur, to: x.to });
+      if (after !== before) files[lock] = after;
+    }
+    return files;
+  }
+
+  /** The version commit changes nothing the review looked at, so its result carries over instead of reviewing again. */
+  private async carryReview(repo: RepoConfig, from: string, to: string): Promise<void> {
+    const { host, config } = this.d;
+    const key = `carry-${to}`;
+    if (this.posted.has(key)) return;
+    const mine = (c: { name: string; app: string }) => c.name === "forge/review" && c.app === config.apps.reviewer.slug;
+    if ((await host.checks(repo.name, to)).some(mine)) { this.posted.add(key); return; }
+    const was = (await host.checks(repo.name, from)).find(mine);
+    if (!was?.done || !was.passed) return;
+    await host.check(repo.name, { commit: to, name: "forge/review", conclusion: "success", title: "Passed", summary: `Carried over from ${from.slice(0, 7)}. The only change since is the Forge's version commit.`, key });
+    this.posted.add(key);
+  }
+
+  private async releaseCheck(repo: RepoConfig, commit: string, conclusion: "success" | "failure", title: string, summary: string): Promise<void> {
+    const key = `release-${hash(commit, conclusion, title, summary).slice(0, 32)}`;
+    if (this.posted.has(key)) return;
+    await this.d.host.check(repo.name, { commit, name: "forge/release", conclusion, title, summary, key, role: "release" });
+    this.posted.add(key);
+  }
+
+  /** After the merge: check the merged versions, then wait for notes. */
+  private async afterMerge(repo: RepoConfig, r: Release): Promise<void> {
+    const { store, host } = this.d;
+    const pr = await host.pull(repo.name, r.pr);
+    if (pr.open) return;
+    if (!pr.merged) { store.moveRelease(r.id, "withdrawn", { detail: "The pull request was closed." }); return; }
+    if (r.state === "invalid" || !r.plan) { this.failRelease(r.id, `It was merged, but nothing was released: ${r.detail ?? "there was no plan"}`); return; }
+    const merge = pr.mergeCommit as string;
+    const git = this.d.git(repo);
+    await git.fetch(await host.token("release", repo.name));
+    for (const x of JSON.parse(r.plan) as Planned[]) {
+      const text = git.fileAt(merge, x.manifest);
+      const v = text ? readManifest(x.manifest, text).version : "none";
+      if (v !== x.to) { this.failRelease(r.id, `${x.name} is at ${v} in the merged code, not ${x.to}. Nothing was released.`); return; }
+      if (await host.tagExists(repo.name, x.tag)) { this.failRelease(r.id, `The tag \`${x.tag}\` already exists. Nothing was released.`); return; }
+    }
+    store.moveRelease(r.id, "merged", { merge });
+  }
+
+  /** A short run writes the notes. Without them the release goes ahead with the pull request's title. */
+  private async writeNotes(r: Release): Promise<void> {
+    const { store, host, runner, config, claudeToken } = this.d;
+    const repo = this.repo(r.repo) as RepoConfig;
+    const plan = JSON.parse(r.plan as string) as Planned[];
+    const merge = r.merge as string;
+    const pull = await host.issue(repo.name, r.pr);
+    const fallback = `${forPosting(pull.title, 200)}\n\nFrom pull request #${r.pr}.`;
+    const git = this.d.git(repo);
+    const role = config.roles.release as NonNullable<typeof config.roles.release>;
+    const tree = git.treeOf(merge);
+    const run = store.startRun({ item: r.item, role: "release", role_hash: instructions("release").hash, model: role.model, effort: role.effort, base: tree, input: "{}" });
+    if (!run) { store.moveRelease(r.id, "noted", { notes: fallback }); return; }
+    this.current = { run: run.id, item: r.item };
+    try {
+      const files = {
+        "release.md": plan.map((x) => `- ${x.name}: ${x.from} to ${x.to}, in \`${x.dir}\``).join("\n"),
+        "pull.md": `# ${pull.title}\n\n${pull.body}`,
+        "change.diff": git.diff(`${merge}^1`, merge).slice(0, 400_000),
+      };
+      const out = await runner.agent({ id: run.id, session: run.session, src: git.tar(tree), deps: null, role, instructions: instructions("release").text, prompt: "Write the release notes for the packages in /box/in/release.md.", files, schema: SCHEMAS.release, resume: false });
+      if (out.kind === "limit") { store.endRun(run.id, "paused", "Waiting for the usage limit"); store.pause("usage limit", out.until); return; }
+      if (out.kind === "fault") { store.endRun(run.id, "lost", out.why); this.fault(store.item(r.item), out.why); return; }
+      const notes = out.kind === "done" ? releaseResult(out.result) : null;
+      const safe = notes && !holdsToken(notes, claudeToken) ? forPosting(notes, 5000) : null;
+      store.endRun(run.id, out.kind === "done" ? "done" : "failed", safe ? "notes" : "No usable notes; used the title", out.kind === "done" || out.kind === "failed" ? out.usage : null);
+      store.moveRelease(r.id, "noted", { notes: safe ?? fallback });
+    } catch (e) {
+      store.endRun(run.id, "lost", String(e));
+      this.fault(store.item(r.item), String(e));
+    } finally {
+      this.current = null;
+      runner.forget(run.id);
+    }
+  }
+
+  private publishRelease(repo: RepoConfig, r: Release): void {
+    const plan = JSON.parse(r.plan as string) as Planned[];
+    const notes = `${r.notes ?? ""}\n\nAutomated, from pull request #${r.pr}, approved by ${r.approver}.`;
+    this.d.store.moveRelease(r.id, "released", {}, plan.map((x) => ({ kind: "release" as const, payload: { tag: x.tag, commit: r.merge, name: `${x.name} ${x.to}`, body: notes } })));
+    this.d.log.info("Releasing", { repo: repo.name, pull: r.pr, tags: plan.map((x) => x.tag) });
+  }
+
+  /** Waits for the workflow each release starts, then says how it went. */
+  private async watchRelease(repo: RepoConfig, r: Release): Promise<void> {
+    const { store, host } = this.d;
+    if (store.waitingActions().some((a) => a.item === r.item && a.kind === "release")) return;
+    const plan = JSON.parse(r.plan as string) as Planned[];
+    const config = repo.release as NonNullable<RepoConfig["release"]>;
+    const runs = await host.workflowRuns(repo.name, config.workflow, r.merge as string);
+    const found = plan.map((x) => ({ x, run: runs.find((w) => w.tag === x.tag) }));
+    const late = Date.now() - Date.parse(r.at) > RELEASE_WAIT;
+    if (found.some((f) => f.run?.status !== "completed")) {
+      if (!late) return;
+      this.failRelease(r.id, `The GitHub releases were created, but \`${config.workflow}\` didn't finish within ${RELEASE_WAIT / 3600_000} hours. Check it in the Actions tab.`);
+      return;
+    }
+    const lines = found.map((f) => `- [${f.x.name} ${f.x.to}](${f.run?.url}): ${f.run?.conclusion === "success" ? "passed" : f.run?.conclusion}`).join("\n");
+    if (found.every((f) => f.run?.conclusion === "success")) {
+      const body = `**Released.** The \`${config.workflow}\` workflow passed:\n\n${lines}${config.note ? `\n\n${config.note}` : ""}\n\nAutomated.`;
+      store.moveRelease(r.id, "done", {}, [{ kind: "comment", payload: { pr: true, body } }, { kind: "notify", payload: { state: "released" } }]);
+    } else this.failRelease(r.id, `The GitHub releases were created, but the \`${config.workflow}\` workflow didn't pass:\n\n${lines}`);
+  }
+
+  private failRelease(id: number, why: string): void {
+    const body = `**Not released.** ${why}\n\nAutomated.`;
+    this.d.store.moveRelease(id, "failed", { detail: why.slice(0, 2000) }, [{ kind: "comment", payload: { pr: true, body } }, { kind: "notify", payload: { state: "release_failed" } }]);
   }
 
   // ---- What the Forge does in public ----
@@ -371,7 +595,9 @@ export class Orchestrator {
     for (const a of store.waitingActions()) {
       if (held.has(a.item) && a.kind !== "notify") continue;
       const item = store.item(a.item);
-      if (item.state === "stopped" && a.kind !== "comment") { store.dropActions(item.id, a.run); continue; }
+      const release = JSON.parse(a.payload).release as number | undefined;
+      // A release can belong to a pull request the Forge isn't reviewing.
+      if (item.state === "stopped" && a.kind !== "comment" && !release) { store.dropActions(item.id, a.run); continue; }
       try {
         const link = await this.act(item, a);
         if (link === null) store.dropActions(item.id, a.run);
@@ -381,7 +607,8 @@ export class Orchestrator {
         const giveUp = a.tries + 1 >= MAX_TRIES;
         store.actionFailed(a.id, giveUp);
         log.warn("Couldn't publish", { action: a.id, kind: a.kind, tries: a.tries + 1, error: String(e) });
-        if (giveUp && a.kind !== "notify") { store.dropActions(item.id, a.run); store.apply(item.id, "limit_reached", {}, [], `Publishing failed ${MAX_TRIES} times.`); }
+        if (giveUp && release) { store.dropActions(item.id, a.run); this.failRelease(release, `Publishing failed ${MAX_TRIES} times: ${String(e).slice(0, 300)}`); }
+        else if (giveUp && a.kind !== "notify") { store.dropActions(item.id, a.run); store.apply(item.id, "limit_reached", {}, [], `Publishing failed ${MAX_TRIES} times.`); }
       }
     }
   }
@@ -394,6 +621,14 @@ export class Orchestrator {
     if (!repo) return null;
     switch (a.kind) {
       case "push": {
+        if (p.release) {
+          if (p.branch === repo.base) throw new Error("Refusing to push a version commit to the base branch");
+          const r = await this.d.git(repo).push(p.commit, p.branch, await host.token("release", repo.name), true);
+          if (r.ok) return p.commit;
+          // Someone pushed first. Their commit stays, and the next look plans again from it.
+          store.moveRelease(p.release, "planned", { bump: null, bump_parent: null });
+          return "";
+        }
         const r = await this.d.git(repo).push(p.commit, p.branch, await host.token("coder", repo.name));
         if (r.ok) return p.commit;
         store.set(item.id, { head: r.head, work: null });
@@ -409,12 +644,13 @@ export class Orchestrator {
         // Out of date if the item has already moved on. An empty link, because null would drop its other actions too.
         if (p.pickedUp && !["received", "build"].includes(item.state)) return "";
         const body = p.escalated ? `**I've stopped and need a person to look at this.**\n\n${forPosting(String(p.reason), 1500)}\n\nTo try again, ${item.kind === "pull" ? "push a commit" : `remove and re-add the \`${this.d.config.label}\` label`}. Automated.` : p.pickedUp ? this.pickedUp(item) : p.body;
-        return host.comment(repo.name, p.pr && item.pr ? item.pr : item.issue, body, p.key);
+        return host.comment(repo.name, p.pr && item.pr ? item.pr : item.issue, body, p.key, p.release ? "release" : "coder");
       }
       case "review": return item.pr ? host.review(repo.name, item.pr, p.commit, p.body, p.key) : null;
       case "check": return host.check(repo.name, { commit: p.commit, name: "forge/review", conclusion: p.conclusion ?? (p.passed ? "success" : "failure"), title: p.title, summary: p.summary, key: p.key });
+      case "release": return host.createRelease(repo.name, { tag: p.tag, commit: p.commit, name: p.name, body: p.body });
       case "notify": {
-        const what: Record<string, string> = { ready: "is ready to merge", returned: "has problems to fix", blocked: "needs an answer", escalated: "needs help" };
+        const what: Record<string, string> = { ready: "is ready to merge", returned: "has problems to fix", blocked: "needs an answer", escalated: "needs help", released: "was released", release_failed: "wasn't released" };
         await this.d.notify?.(`${item.repo.split("/")[1]} #${item.issue} ${what[p.state] ?? p.state}`, "", `https://github.com/${item.repo}/${item.pr ? `pull/${item.pr}` : `issues/${item.issue}`}`);
         return "";
       }

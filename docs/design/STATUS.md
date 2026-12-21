@@ -19,6 +19,7 @@ The first slice is built in [`forge/`](../../forge/README.md) and runs on the NA
 | [capacity](concepts/capacity/README.md) | 🔧 | 🟨 | 🟠 Evolving | 🟡 Partial | Was `budgets`. Wait for the reset, then continue |
 | [run-records](concepts/run-records/README.md) | 🔧 | 🟨 | 🟠 Evolving | 🟡 Partial | Linked to the git host by run id |
 | [human-interaction](concepts/human-interaction/README.md) | 🏘️ | 🟦 | 🟠 Evolving | 🟡 Partial | The issue thread and ntfy |
+| [releases](concepts/releases/README.md) | 🏘️ | 🟨 | 🟠 Evolving | 🟡 Partial | Label, version commit, release, publish workflow (D20) |
 | [dashboard](concepts/dashboard/README.md) | 🏗️ | 🟨 | 🔴 Exploring | 🔴 Concept | Out of scope (D19) |
 
 **Level:** 🛣️ Highway, 🔧 Plumbing, 🏘️ Neighborhood, 🏗️ Building.
@@ -48,6 +49,7 @@ The first slice is built in [`forge/`](../../forge/README.md) and runs on the NA
 | D17 | The first slice goes label, build, CI, review, merge | Support and QA come later | Proposed |
 | D18 | The Forge reviews pull requests from people with write access, unless labelled `forge-skip` | Answer to Q9 | Owner |
 | D19 | Scope is a simple, deployable tool for one developer. QA and support roles, Gitea, a dashboard, parallel runs and several accounts are out. Replaces D6 and D14 | It should stay easy to run | Owner |
+| D20 | The QA role becomes a release role. A label before merging picks the level; the Forge bumps the version, Claude writes the notes, and the release starts the repository's publish workflow. The owner still approves by merging, and registries that need approval still wait for the owner | Owner's request. The Forge bumping and Claude writing the notes were the owner's choices | Owner |
 
 ## Questions for the owner
 

@@ -48,6 +48,30 @@ Neither the script nor the Forge can check the next part, so you must: **pull re
 
 Then install both Apps on it. Add it to the `repos` list in `~/.config/forge/config.json` on the host, and restart the Forge with `systemctl --user restart forge`. Each entry has: `name`, `base`, `verify` (commands that pass with no network), `ci` (check names), and `prepare` if it has dependencies, such as `bun install --frozen-lockfile --ignore-scripts`.
 
+## Releases
+
+Optional. With a release App and a `release` entry for a repository, a pull request labelled `forge-release:patch`, `forge-release:minor` or `forge-release:major` is released when you merge it:
+
+1. The Forge adds a commit to the pull request that bumps the version of each package it changes, and a `forge/release` check saying what will be released.
+2. After you merge, Claude writes the notes, and the Forge creates a GitHub release for each package on the merge commit.
+3. Your publish workflow runs as usual. The Forge reports how it went on the pull request.
+
+To turn it on:
+
+1. Register the release App with `scripts/register-apps.ts`, install it on the repository, and store its key as the podman secret `forge-release-key`.
+2. Run `scripts/setup-repo.ts` with `--release`. It adds the labels, and a tag ruleset that lets only the release App and admins create release tags.
+3. In the config, add `apps.release` and `roles.release` (a small model is enough), and to the repository:
+
+```json
+"release": {
+  "workflow": "publish.yml",
+  "packages": [{ "path": "packages/*" }],
+  "note": "Approve it on npm with 2FA to make it available."
+}
+```
+
+`workflow` is the file that a published GitHub release starts. Each package is a folder with a `package.json` or `Cargo.toml`, and `/*` means every folder in it. Tags are `<folder>-v<version>` unless a package sets `tag`, such as `"au-einvoice-v{version}"`. Versions must be plain `x.y.z`.
+
 ## Not built yet
 
 - Deleting old transcripts, and a daily copy of the database.

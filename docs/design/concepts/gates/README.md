@@ -15,7 +15,6 @@ The git host enforces the gates, so a bug in the Forge can't get past them.
 | Changes go through a pull request | Direct pushes blocked |
 | CI passes | Required checks |
 | Review passed | Required check `forge/review`, accepted only from the reviewer App |
-| QA passed | Required check `forge/qa`, accepted only from the QA App |
 | A person agreed | The owner merges. No role merges |
 
 - **Checks, not approvals.** The reviewer App's approval did not count in [spike S1](../../source/spike-s1.md). A check tied to one App did, and it belongs to one commit.

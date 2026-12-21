@@ -5,11 +5,13 @@ import { marker } from "./text";
 export interface Issue { number: number; title: string; body: string; open: boolean; labels: string[]; author: string }
 export interface Approval { eventId: number; actor: string; isBot: boolean; at: number }
 export interface Comment { id: number; author: string; isBot: boolean; body: string; at: string }
-export interface Pull { number: number; open: boolean; merged: boolean; head: string; mergeable: boolean | null; url: string }
+export interface Pull { number: number; open: boolean; merged: boolean; head: string; mergeable: boolean | null; url: string; mergeCommit?: string | null }
 /** An open pull request. `local` means its branch is in the repository itself, not a fork. */
 export interface OpenPull { number: number; title: string; author: string; isBot: boolean; branch: string; base: string; head: string; labels: string[]; draft: boolean; local: boolean }
 export type Conclusion = "success" | "failure" | "neutral";
 export interface Check { name: string; app: string; done: boolean; passed: boolean }
+/** A run of the release workflow. `tag` is the release it ran for. */
+export interface WorkflowRun { tag: string; status: string; conclusion: string | null; url: string }
 
 /** What the workflow needs from a git host. GitHub is the only one so far; tests use a fake. */
 export interface GitHost {
@@ -22,9 +24,13 @@ export interface GitHost {
   pull(repo: string, n: number): Promise<Pull>;
   openPulls(repo: string): Promise<OpenPull[]>;
   openPull(repo: string, p: { branch: string; base: string; title: string; body: string }): Promise<Pull>;
-  comment(repo: string, n: number, body: string, key: string): Promise<string>;
+  comment(repo: string, n: number, body: string, key: string, role?: Role): Promise<string>;
   review(repo: string, n: number, commit: string, body: string, key: string): Promise<string>;
-  check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string }): Promise<string>;
+  check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string; role?: Role }): Promise<string>;
+  tagExists(repo: string, tag: string): Promise<boolean>;
+  /** Publishes a GitHub release, creating its tag. Returns the existing one if the tag already has a release. */
+  createRelease(repo: string, r: { tag: string; commit: string; name: string; body: string }): Promise<string>;
+  workflowRuns(repo: string, workflow: string, commit: string): Promise<WorkflowRun[]>;
   checks(repo: string, commit: string): Promise<Check[]>;
   /** What protection is missing from the base branch. Empty means it's ready. */
   missingProtection(repo: string, base: string): Promise<string[]>;
@@ -40,12 +46,18 @@ const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url")
 
 export class GitHub implements GitHost {
   private tokens = new Map<string, { token: string; until: number }>();
-  constructor(private apps: Record<Role, App>, private api = "https://api.github.com") {}
+  constructor(private apps: Partial<Record<Role, App>>, private api = "https://api.github.com") {}
+
+  private app(role: Role): App {
+    const a = this.apps[role];
+    if (!a) throw new Error(`No ${role} App is configured`);
+    return a;
+  }
 
   private jwt(role: Role): string {
     const t = Math.floor(Date.now() / 1000);
-    const body = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: t - 60, exp: t + 540, iss: String(this.apps[role].id) })}`;
-    return `${body}.${createSign("RSA-SHA256").update(body).sign(this.apps[role].key).toString("base64url")}`;
+    const body = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iat: t - 60, exp: t + 540, iss: String(this.app(role).id) })}`;
+    return `${body}.${createSign("RSA-SHA256").update(body).sign(this.app(role).key).toString("base64url")}`;
   }
 
   /** A short-lived token for one role, limited to one repository. */
@@ -87,7 +99,7 @@ export class GitHub implements GitHost {
     return { number: i.number, title: i.title, body: i.body ?? "", open: i.state === "open", labels: i.labels.map((l: Json) => l.name), author: i.user.login };
   }
   private toPull(p: Json): Pull {
-    return { number: p.number, open: p.state === "open", merged: Boolean(p.merged ?? p.merged_at), head: p.head.sha, mergeable: p.mergeable ?? null, url: p.html_url };
+    return { number: p.number, open: p.state === "open", merged: Boolean(p.merged ?? p.merged_at), head: p.head.sha, mergeable: p.mergeable ?? null, url: p.html_url, mergeCommit: p.merge_commit_sha ?? null };
   }
 
   async labelled(repo: string, label: string): Promise<Issue[]> {
@@ -134,18 +146,19 @@ export class GitHub implements GitHost {
     return this.toPull(found[0] ?? await this.as("coder", repo, "POST", "/pulls", { head: p.branch, base: p.base, title: p.title, body: p.body }));
   }
 
-  async comment(repo: string, n: number, body: string, key: string): Promise<string> {
-    const found = (await this.all("coder", repo, `/issues/${n}/comments`)).find((c) => c.user?.type === "Bot" && c.body?.includes(marker(key)));
-    return (found ?? await this.as("coder", repo, "POST", `/issues/${n}/comments`, { body: `${body}\n\n${marker(key)}` })).html_url;
+  async comment(repo: string, n: number, body: string, key: string, role: Role = "coder"): Promise<string> {
+    const found = (await this.all(role, repo, `/issues/${n}/comments`)).find((c) => c.user?.type === "Bot" && c.body?.includes(marker(key)));
+    return (found ?? await this.as(role, repo, "POST", `/issues/${n}/comments`, { body: `${body}\n\n${marker(key)}` })).html_url;
   }
   async review(repo: string, n: number, commit: string, body: string, key: string): Promise<string> {
     const found = (await this.all("reviewer", repo, `/pulls/${n}/reviews`)).find((c) => c.user?.type === "Bot" && c.body?.includes(marker(key)));
     return (found ?? await this.as("reviewer", repo, "POST", `/pulls/${n}/reviews`, { commit_id: commit, event: "COMMENT", body: `${body}\n\n${marker(key)}` })).html_url;
   }
-  async check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string }): Promise<string> {
-    const list = await this.as("reviewer", repo, "GET", `/commits/${c.commit}/check-runs?per_page=100&check_name=${encodeURIComponent(c.name)}`);
+  async check(repo: string, c: { commit: string; name: string; conclusion: Conclusion; title: string; summary: string; key: string; role?: Role }): Promise<string> {
+    const role = c.role ?? "reviewer";
+    const list = await this.as(role, repo, "GET", `/commits/${c.commit}/check-runs?per_page=100&check_name=${encodeURIComponent(c.name)}`);
     const found = list.check_runs.find((r: Json) => r.external_id === c.key);
-    return (found ?? await this.as("reviewer", repo, "POST", "/check-runs", {
+    return (found ?? await this.as(role, repo, "POST", "/check-runs", {
       name: c.name, head_sha: c.commit, status: "completed", conclusion: c.conclusion, external_id: c.key, output: { title: c.title, summary: c.summary },
     })).html_url;
   }
@@ -154,13 +167,27 @@ export class GitHub implements GitHost {
     return list.check_runs.map((r: Json) => ({ name: r.name, app: r.app?.slug ?? "", done: r.status === "completed", passed: ["success", "neutral", "skipped"].includes(r.conclusion) }));
   }
 
+  async tagExists(repo: string, tag: string): Promise<boolean> {
+    try { await this.as("release", repo, "GET", `/git/ref/tags/${encodeURIComponent(tag)}`); return true; }
+    catch (e) { if (e instanceof GitHubError && e.status === 404) return false; throw e; }
+  }
+  async createRelease(repo: string, r: { tag: string; commit: string; name: string; body: string }): Promise<string> {
+    try { return (await this.as("release", repo, "GET", `/releases/tags/${encodeURIComponent(r.tag)}`)).html_url; }
+    catch (e) { if (!(e instanceof GitHubError && e.status === 404)) throw e; }
+    return (await this.as("release", repo, "POST", "/releases", { tag_name: r.tag, target_commitish: r.commit, name: r.name, body: r.body })).html_url;
+  }
+  async workflowRuns(repo: string, workflow: string, commit: string): Promise<WorkflowRun[]> {
+    const list = await this.as("release", repo, "GET", `/actions/workflows/${encodeURIComponent(workflow)}/runs?event=release&head_sha=${commit}&per_page=100`);
+    return list.workflow_runs.map((r: Json) => ({ tag: r.head_branch ?? "", status: r.status, conclusion: r.conclusion ?? null, url: r.html_url }));
+  }
+
   async missingProtection(repo: string, base: string): Promise<string[]> {
     const rules: Json[] = await this.as("coder", repo, "GET", `/rules/branches/${encodeURIComponent(base)}`);
     const missing: string[] = [];
     for (const [type, what] of [["pull_request", "changes must go through a pull request"], ["non_fast_forward", "no force pushes"], ["update", "only the owner can merge"]] as const) {
       if (!rules.some((r) => r.type === type)) missing.push(what);
     }
-    const pinned = rules.flatMap((r) => r.parameters?.required_status_checks ?? []).some((c: Json) => c.context === "forge/review" && c.integration_id === this.apps.reviewer.id);
+    const pinned = rules.flatMap((r) => r.parameters?.required_status_checks ?? []).some((c: Json) => c.context === "forge/review" && c.integration_id === this.app("reviewer").id);
     if (!pinned) missing.push("forge/review must be required from the reviewer App");
     return missing;
   }
