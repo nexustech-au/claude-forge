@@ -101,6 +101,15 @@ test("not ready: the problems are listed, nothing changes, and a new commit chec
   expect(lastSaid(s)).toMatch(/^\*\*Ready to release\.\*\*/);
 });
 
+test("a version whose tag already exists isn't proposed", async () => {
+  const { s, head } = releasing();
+  s.host.tags.add("a-v1.2.0");
+  s.runner.next = [reviewed(), ready()];
+  await settle(s);
+  expect(s.origin.head("feat")).toBe(head);
+  expect(lastSaid(s)).toMatch(/^\*\*Not ready to release\.\*\*\n\n- The tag `a-v1\.2\.0` already exists/);
+});
+
 test("anything outside the one release process is refused with the reason, before any run", async () => {
   const cases: [string, (r: ReturnType<typeof releasing>) => void, RegExp][] = [
     ["no publish workflow", (r) => { r.s.origin.push({ ".github/workflows/publish.yml": "on: push\n" }, "feat"); }, /needs `\.github\/workflows\/publish\.yml`/],
