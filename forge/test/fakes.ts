@@ -53,8 +53,9 @@ export class FakeHost implements GitHost {
   tags = new Set<string>();
   releases: { tag: string; commit: string; name: string; body: string }[] = [];
   runs: (WorkflowRun & { commit: string })[] = [];
-  /** Merged pull requests and their merge commits. */
+  /** Merged pull requests: their merge commit, and their head when merged. */
   merged = new Map<number, string>();
+  mergedHead = new Map<number, string>();
   ci: Record<string, "pass" | "fail"> = {};
   ciDefault: "pass" | "fail" | null = "pass";
   missing: string[] = [];
@@ -75,7 +76,7 @@ export class FakeHost implements GitHost {
   async comments() { return this.thread; }
   async pull(_: string, n: number): Promise<Pull> {
     const mine = this.people.find((x) => x.number === n);
-    if (mine || this.merged.has(n)) return { number: n, open: !!mine, merged: this.merged.has(n), head: mine ? this.head(mine.branch) : "", mergeable: true, url: "u", mergeCommit: this.merged.get(n) ?? null };
+    if (mine || this.merged.has(n)) return { number: n, open: !!mine, merged: this.merged.has(n), head: mine ? this.head(mine.branch) : (this.mergedHead.get(n) ?? ""), mergeable: true, url: "u", mergeCommit: this.merged.get(n) ?? null };
     const p = this.pulls.find((x) => x.number === n) as (typeof this.pulls)[0]; if (p.open) p.head = this.head(p.branch); return { ...p };
   }
   async openPulls() { return this.people.map((p) => ({ ...p, head: this.head(p.branch) })); }
@@ -127,7 +128,7 @@ export function setup(files: Record<string, string> = { "a.txt": "one\n" }) {
     label: "forge", skipLabel: "forge-skip", pollSeconds: 1, dataDir: origin.root, image: "x", claudeTokenFile: "",
     apps: { coder: { id: 1, botId: 11, slug: "coder", key: "" }, reviewer: { id: 2, botId: 22, slug: "reviewer", key: "" }, release: { id: 3, botId: 33, slug: "release", key: "" } },
     roles: { coder: { model: "c", effort: "medium", maxTurns: 9 }, reviewer: { model: "r", effort: "high", maxTurns: 9 }, release: { model: "n", effort: "low", maxTurns: 5 } },
-    releaseLabel: "forge-release:",
+    releaseLabel: "forge-release",
     limits: { attempts: 3, runs: 12, minutes: 1 }, repos: [{ name: REPO, base: "main", verify: ["bun test"], ci: ["test"] }],
   };
   const host = new FakeHost(origin.head), runner = new FakeRunner();

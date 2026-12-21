@@ -1,63 +1,60 @@
-/** Working out what a release changes. Pure functions: nothing here touches git or GitHub. */
+/**
+ * The one release process the Forge supports, kept strict on purpose:
+ * - packages live in `packages/<dir>` (a `package.json`) or `crates/<dir>` (a `Cargo.toml`), or the repository is one package;
+ * - a package's tag is its name without the npm scope, then `-v` and the version, such as `au-tax-v1.2.0`;
+ * - `.github/workflows/publish.yml` runs when a GitHub release is published, and does the publishing.
+ * Pure functions: nothing here touches git or GitHub.
+ */
 
 export type Level = "patch" | "minor" | "major";
 export const LEVELS: Level[] = ["patch", "minor", "major"];
+export const WORKFLOW = "publish.yml";
+export const WORKFLOW_PATH = `.github/workflows/${WORKFLOW}`;
 
-/** A package that can be released: a folder with a `package.json` or a `Cargo.toml`. */
-export interface PackageConfig {
-  /** The folder, such as `packages/au-tax`. A final `/*` means every folder in it. */
-  path: string;
-  /** The tag, with `{dir}` for the folder's name and `{version}`. Default `{dir}-v{version}`. */
-  tag?: string;
-}
-export interface ReleaseConfig {
-  /** The workflow file that a published release starts, such as `publish.yml`. */
-  workflow: string;
-  packages: PackageConfig[];
-}
+/** What one package's release will be, once the round has decided. */
+export interface Planned { dir: string; manifest: string; name: string; from: string | null; to: string; tag: string; level: Level; reason: string; notes: string }
 
-export interface Planned { dir: string; manifest: string; name: string; from: string; to: string; tag: string }
+export class PlanError extends Error {}
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+const parse = (v: string) => SEMVER.exec(v)?.slice(1).map(Number) as [number, number, number] | undefined;
 
 export function bump(version: string, level: Level): string {
-  const m = SEMVER.exec(version);
-  if (!m) throw new PlanError(`The version ${version} isn't a plain x.y.z version, so it can't be bumped.`);
-  const [a, b, c] = m.slice(1).map(Number) as [number, number, number];
+  const v = parse(version);
+  if (!v) throw new PlanError(`The version ${version} isn't a plain x.y.z version, so it can't be bumped.`);
+  const [a, b, c] = v;
   if (level === "major") return `${a + 1}.0.0`;
   if (level === "minor") return `${a}.${b + 1}.0`;
   return `${a}.${b}.${c + 1}`;
 }
 
-export class PlanError extends Error {}
+export const tagFor = (name: string, version: string) => `${name.replace(/^@[^/]+\//, "")}-v${version}`;
 
-/** The folders a release can come from, given every file path in the tree. */
-export function packageDirs(config: ReleaseConfig, paths: string[]): { dir: string; manifest: string; tag: string }[] {
-  const out: { dir: string; manifest: string; tag: string }[] = [];
-  for (const p of config.packages) {
-    const wild = p.path.endsWith("/*");
-    const root = wild ? p.path.slice(0, -2) : p.path;
-    for (const file of paths) {
-      const m = /^(.*)\/(package\.json|Cargo\.toml)$/.exec(file);
-      if (!m) continue;
-      const dir = m[1] as string;
-      const fits = wild ? dir.startsWith(`${root}/`) && !dir.slice(root.length + 1).includes("/") : dir === root;
-      if (fits && !out.some((o) => o.dir === dir)) out.push({ dir, manifest: file, tag: p.tag ?? "{dir}-v{version}" });
-    }
-  }
-  return out;
+/** The newest of a package's release tags, from every tag in the repository. */
+export function lastTag(name: string, tags: string[]): string | null {
+  const prefix = tagFor(name, "");
+  const ours = tags.filter((t) => t.startsWith(prefix) && parse(t.slice(prefix.length)));
+  const key = (t: string) => parse(t.slice(prefix.length)) as [number, number, number];
+  return ours.sort((x, y) => key(y)[0] - key(x)[0] || key(y)[1] - key(x)[1] || key(y)[2] - key(x)[2])[0] ?? null;
 }
 
-export const tagFor = (template: string, dir: string, version: string) => template.replaceAll("{dir}", dir.split("/").at(-1) as string).replaceAll("{version}", version);
+/** The manifests that could be packages, given every file path in the tree. */
+export function manifests(paths: string[]): string[] {
+  return paths.filter((p) => /^(package\.json|Cargo\.toml|packages\/[^/]+\/package\.json|crates\/[^/]+\/Cargo\.toml)$/.test(p));
+}
+export const dirOf = (manifest: string) => (manifest.includes("/") ? manifest.slice(0, manifest.lastIndexOf("/")) : "");
 
-/** The package's name and version, read from its manifest. */
-export function readManifest(file: string, text: string): { name: string; version: string } {
+/** The package's name and version, or null if it isn't released: a private package, or a workspace with no package of its own. */
+export function readManifest(file: string, text: string): { name: string; version: string } | null {
   if (file.endsWith("package.json")) {
-    const j = JSON.parse(text) as { name?: unknown; version?: unknown };
+    const j = JSON.parse(text) as { name?: unknown; version?: unknown; private?: unknown };
+    if (j.private === true) return null;
     if (typeof j.name !== "string" || typeof j.version !== "string") throw new PlanError(`${file} has no name or version.`);
     return { name: j.name, version: j.version };
   }
+  if (!/^\[package\]\s*$/m.test(text)) return null;
   const pkg = /^\[package\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text)?.[1] ?? "";
+  if (/^publish\s*=\s*false/m.test(pkg)) return null;
   if (/^version\.workspace\s*=/m.test(pkg)) throw new PlanError(`${file} takes its version from the workspace, which the Forge doesn't change.`);
   const name = /^name\s*=\s*"([^"]+)"/m.exec(pkg)?.[1];
   const version = /^version\s*=\s*"([^"]+)"/m.exec(pkg)?.[1];
@@ -74,7 +71,7 @@ export function setManifestVersion(file: string, text: string, from: string, to:
     if (after.version !== to || JSON.stringify({ ...before, version: to }) !== JSON.stringify(after)) throw new PlanError(`Couldn't change the version in ${file} safely.`);
   } else {
     out = text.replace(/^(\[package\]\s*$[\s\S]*?^version\s*=\s*")([^"]+)(")/m, (all, a, v, b) => (v === from ? `${a}${to}${b}` : all));
-    if (readManifest(file, out).version !== to) throw new PlanError(`Couldn't change the version in ${file} safely.`);
+    if (readManifest(file, out)?.version !== to) throw new PlanError(`Couldn't change the version in ${file} safely.`);
   }
   return out;
 }
@@ -91,10 +88,11 @@ export function setLockVersion(file: string, text: string, p: { dir: string; nam
 
 function escape(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
-/** The label's level, or why the labels can't be used. */
-export function levelFrom(labels: string[], prefix: string): Level | PlanError | null {
-  const found = labels.filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length));
-  if (!found.length) return null;
-  if (found.length > 1) return new PlanError(`It has more than one release label: ${found.join(", ")}. Keep one.`);
-  return LEVELS.includes(found[0] as Level) ? (found[0] as Level) : new PlanError(`\`${prefix}${found[0]}\` isn't a release label. Use patch, minor or major.`);
+/** A person's reply choosing a different level: the whole comment is the word. */
+export function levelReply(body: string): Level | null {
+  const w = body.trim().replace(/^`|`$/g, "").toLowerCase();
+  return LEVELS.includes(w as Level) ? (w as Level) : null;
 }
+
+/** True when the workflow runs on a published release. */
+export const startsOnRelease = (yaml: string) => /^\s*release\s*:/m.test(yaml) && /published/.test(yaml);

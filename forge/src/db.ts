@@ -21,10 +21,10 @@ export interface NewAction { kind: ActionKind; run?: string; payload: Record<str
 
 export interface Release {
   id: number; repo: string; pr: number; item: number; level: string; approver: string; state: ReleaseState;
-  /** JSON: the packages, their versions and tags. */
-  plan: string | null; bump: string | null; bump_parent: string | null; merge: string | null; notes: string | null; detail: string | null; at: string;
+  /** JSON: the packages, their versions, tags and notes. `head` is the commit the round checked; `bump` the version commit on it. */
+  plan: string | null; head: string | null; bump: string | null; bump_parent: string | null; merge: string | null; notes: string | null; detail: string | null; at: string;
 }
-export type ReleaseFields = Partial<Pick<Release, "level" | "approver" | "plan" | "bump" | "bump_parent" | "merge" | "notes" | "detail">>;
+export type ReleaseFields = Partial<Pick<Release, "level" | "approver" | "plan" | "head" | "bump" | "bump_parent" | "merge" | "notes" | "detail">>;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS item (
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE TABLE IF NOT EXISTS pause (reason TEXT PRIMARY KEY, until INTEGER);
 CREATE TABLE IF NOT EXISTS release (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL, item INTEGER NOT NULL REFERENCES item, level TEXT NOT NULL,
-  approver TEXT NOT NULL, state TEXT NOT NULL, plan TEXT, bump TEXT, bump_parent TEXT, merge TEXT, notes TEXT, detail TEXT,
+  approver TEXT NOT NULL, state TEXT NOT NULL, plan TEXT, head TEXT, bump TEXT, bump_parent TEXT, merge TEXT, notes TEXT, detail TEXT,
   at TEXT NOT NULL, UNIQUE (repo, pr));
 `;
 
@@ -149,7 +149,7 @@ export class Store {
   release(id: number): Release { return this.db.query("SELECT * FROM release WHERE id = ?").get(id) as Release; }
   findRelease(repo: string, pr: number): Release | null { return this.db.query("SELECT * FROM release WHERE repo = ? AND pr = ?").get(repo, pr) as Release | null; }
   addRelease(r: Pick<Release, "repo" | "pr" | "item" | "level" | "approver">): Release {
-    this.db.query("INSERT INTO release (repo, pr, item, level, approver, state, at) VALUES ($repo, $pr, $item, $level, $approver, 'planned', $at)").run({ ...r, at: now() });
+    this.db.query("INSERT INTO release (repo, pr, item, level, approver, state, at) VALUES ($repo, $pr, $item, $level, $approver, 'waiting', $at)").run({ ...r, at: now() });
     return this.findRelease(r.repo, r.pr) as Release;
   }
   /** Moves a release on, with any actions it causes, all or nothing. Refuses a move the table doesn't allow. */

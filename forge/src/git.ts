@@ -48,6 +48,16 @@ export class GitRepo {
     const r = await this.net(["fetch", "-q", "--prune", "--no-tags", "--no-recurse-submodules", this.url, "+refs/heads/*:refs/heads/*"], token);
     if (r.code) throw new Error(`git fetch failed: ${r.err.slice(0, 500)}`);
   }
+  /** Release tags, needed to find each package's last release. */
+  async fetchTags(token: string): Promise<void> {
+    const r = await this.net(["fetch", "-q", "--no-recurse-submodules", this.url, "+refs/tags/*:refs/tags/*"], token);
+    if (r.code) throw new Error(`git fetch failed: ${r.err.slice(0, 500)}`);
+  }
+  tags(): string[] { return this.text("for-each-ref", "--format=%(refname:strip=2)", "refs/tags").split("\n").filter(Boolean); }
+  /** One line per commit that touched the folder, newest first. */
+  log(from: string | null, to: string, dir: string, max = 100): string {
+    return this.text("log", "--no-merges", `--max-count=${max}`, "--format=%h %as %s", from ? `${from}..${to}` : to, "--", dir || ".");
+  }
   commitOf(branch: string): string { return this.text("rev-parse", "--verify", `refs/heads/${branch}^{commit}`); }
   treeOf(rev: string): string { return this.text("rev-parse", "--verify", `${rev}^{tree}`); }
 

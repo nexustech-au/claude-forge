@@ -1,4 +1,4 @@
-// Gets a repository ready for the Forge: two rulesets and two labels, and with --release, the release labels and a rule
+// Gets a repository ready for the Forge: two rulesets and two labels, and with --release, the release label and a rule
 // that only the release App and admins can make release tags.
 //
 //   bun scripts/setup-repo.ts <org>/<repo> --ci <check name> [--ci <another>] [--release] [--reviewer-app <id>] [--release-app <id>] [--apply]
@@ -43,11 +43,7 @@ export function tagRuleset(releaseApp: number) {
   };
 }
 
-const RELEASE_LABELS = [
-  { name: "forge-release:patch", color: "0e8a16", description: "Release this as a patch when it's merged" },
-  { name: "forge-release:minor", color: "0e8a16", description: "Release this as a minor version when it's merged" },
-  { name: "forge-release:major", color: "b60205", description: "Release this as a major version when it's merged" },
-];
+const RELEASE_LABELS = [{ name: "forge-release", color: "0e8a16", description: "Check this for release, and release it when it's merged" }];
 
 const LABELS = [
   { name: "forge", color: "5319e7", description: "Approved for the Forge to work on" },
@@ -115,11 +111,10 @@ Still to do:
    the commands that check this repository: they must pass with no network. Then restart the Forge with
    systemctl --user restart forge
 
-${JSON.stringify({ name, base: repo.default_branch, prepare: "bun install --frozen-lockfile --ignore-scripts", verify: ["bun test"], ci, ...(releaseApp ? { release: { workflow: "publish.yml", packages: [{ path: "packages/*" }] } } : {}) }, null, 2)}${releaseApp ? `
+${JSON.stringify({ name, base: repo.default_branch, prepare: "bun install --frozen-lockfile --ignore-scripts", verify: ["bun test"], ci, ...(releaseApp ? { release: true } : {}) }, null, 2)}${releaseApp ? `
 
-   "release" names the workflow a published GitHub release starts, and the folders that hold packages.
-   Tags are "<folder>-v<version>" unless a package gives its own, such as { "path": "packages/peppol", "tag": "au-einvoice-v{version}" }.
-4. Install the Release App on ${name} too.` : ""}`);
+4. Install the Release App on ${name} too. Releases need packages in packages/<dir> or crates/<dir> (or one package
+   at the top), and .github/workflows/publish.yml started by a published release.` : ""}`);
 }
 
 if (import.meta.main) await main();
