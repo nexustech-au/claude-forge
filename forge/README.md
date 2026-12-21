@@ -46,7 +46,7 @@ bun scripts/setup-repo.ts your-org/your-repo --ci test --apply  # does it
 
 Neither the script nor the Forge can check the next part, so you must: **pull request jobs in CI must have no secrets**, because the coder's code runs there.
 
-Then install both Apps on it, and add it to `repos` in the config: `name`, `base`, `verify` (commands that pass with no network), `ci` (check names), and `prepare` if it has dependencies, such as `bun install --frozen-lockfile --ignore-scripts`.
+Then install both Apps on it. Add it to the `repos` list in `~/.config/forge/config.json` on the host, and restart the Forge with `systemctl --user restart forge`. Each entry has: `name`, `base`, `verify` (commands that pass with no network), `ci` (check names), and `prepare` if it has dependencies, such as `bun install --frozen-lockfile --ignore-scripts`.
 
 ## Not built yet
 
