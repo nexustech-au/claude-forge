@@ -28,4 +28,4 @@ The strongest alternative is Anthropic's [claude-code-action](https://github.com
 
 ## What stays shareable
 
-The repository's purpose was to share the idea and how to use it. It becomes the Forge itself: one container image, role files, App manifests and this design. Anyone can run it with their own subscription and Apps. Nexus Technology's own settings live outside the repository.
+The repository's purpose was to share the idea and how to use it. It becomes the Forge itself: one container image, role files, App manifests and this design. Anyone can run it with their own subscription and Apps. Nexustech's own settings live outside the repository.

@@ -2,7 +2,7 @@
 
 A small, self-hosted engine room for AI coding help, built for one developer. Label a GitHub issue, and Claude writes the change, a second Claude reviews it, and you decide whether to merge it.
 
-[Nexus Technology](https://github.com/nexustech-au) uses it on its own repositories. To run your own, [start here](forge/README.md).
+[Nexustech](https://github.com/nexustech-au) uses it on its own repositories. To run your own, [start here](forge/README.md).
 
 ```mermaid
 flowchart LR
