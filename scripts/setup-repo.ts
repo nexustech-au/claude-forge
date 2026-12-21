@@ -47,7 +47,7 @@ async function gh(path: string, body?: unknown) {
 }
 
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { ci: { type: "string", multiple: true }, "reviewer-app": { type: "string" }, apply: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { ci: { type: "string", multiple: true }, "reviewer-app": { type: "string" }, apply: { type: "boolean" }, force: { type: "boolean" } } });
   const name = positionals[0] ?? "";
   const ci = values.ci ?? [];
   if (!/^[\w.-]+\/[\w.-]+$/.test(name) || !ci.length) stop("usage: bun scripts/setup-repo.ts <org>/<repo> --ci <check name> [--ci <another>] [--reviewer-app <id>] [--apply]");
@@ -63,9 +63,13 @@ async function main(): Promise<void> {
   // A required check that never reports would block every merge.
   const runs = await gh(`repos/${name}/commits/${encodeURIComponent(repo.default_branch)}/check-runs?per_page=100`);
   const seen = [...new Set<string>(runs.check_runs.filter((r: { app?: { slug?: string } }) => r.app?.slug === "github-actions").map((r: { name: string }) => r.name))];
-  for (const c of ci) if (!seen.includes(c)) console.warn(`Check this: "${c}" hasn't run on the latest ${repo.default_branch} commit. Nothing can merge until it passes. ${seen.length ? `Seen there: ${seen.join(", ")}` : "No GitHub Actions checks were seen there"}.`);
-
   const apply = values.apply ?? false;
+  const unseen = ci.filter((c) => !seen.includes(c));
+  if (unseen.length) {
+    const msg = `No check named ${unseen.map((c) => `"${c}"`).join(" or ")} has run on the latest ${repo.default_branch} commit. ${seen.length ? `Checks seen there: ${seen.join(", ")}` : "No GitHub Actions checks were seen there"}. A required check that never runs would block every merge.`;
+    if (apply && !values.force) stop(`${msg}\nNothing was changed. Fix --ci, or add --force if the check is new.`);
+    console.warn(`${msg}\n`);
+  }
   const rules: { name: string }[] = await gh(`repos/${name}/rulesets?includes_parents=false&per_page=100`);
   const labels: { name: string }[] = await gh(`repos/${name}/labels?per_page=100`);
   let todo = 0;
@@ -85,7 +89,9 @@ async function main(): Promise<void> {
 Still to do:
 1. Make sure CI jobs that run on pull requests have no secrets. Coder's code runs in them.
 2. Install the Coder and Reviewer Apps on ${name}.
-3. Add this to "repos" in the Forge's config. "verify" commands must pass with no network.
+3. On the Forge's host, add this to the "repos" list in ~/.config/forge/config.json. Change "verify" to
+   the commands that check this repository: they must pass with no network. Then restart the Forge with
+   systemctl --user restart forge
 
 ${JSON.stringify({ name, base: repo.default_branch, prepare: "bun install --frozen-lockfile --ignore-scripts", verify: ["bun test"], ci }, null, 2)}`);
 }
