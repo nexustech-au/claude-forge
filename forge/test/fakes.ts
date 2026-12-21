@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { Config } from "../src/config";
 import { Store } from "../src/db";
 import { GitRepo } from "../src/git";
-import type { Approval, Check, Comment, GitHost, Conclusion, Issue, OpenPull, Pull } from "../src/github";
+import type { Approval, Check, Comment, GitHost, Conclusion, Issue, OpenPull, Pull, WorkflowRun } from "../src/github";
 import { Orchestrator } from "../src/orchestrator";
 import type { AgentInput, AgentOutcome, Runner } from "../src/runner";
 
@@ -49,7 +49,13 @@ export class FakeHost implements GitHost {
   pulls: (Pull & { branch: string; body: string; title: string })[] = [];
   people: OpenPull[] = [];
   posted: { kind: string; n: number; body: string; key: string }[] = [];
-  forgeChecks: { commit: string; conclusion: Conclusion; key: string }[] = [];
+  forgeChecks: { commit: string; conclusion: Conclusion; key: string; name?: string; role?: string; title?: string; summary?: string }[] = [];
+  tags = new Set<string>();
+  releases: { tag: string; commit: string; name: string; body: string }[] = [];
+  runs: (WorkflowRun & { commit: string })[] = [];
+  /** Merged pull requests: their merge commit, and their head when merged. */
+  merged = new Map<number, string>();
+  mergedHead = new Map<number, string>();
   ci: Record<string, "pass" | "fail"> = {};
   ciDefault: "pass" | "fail" | null = "pass";
   missing: string[] = [];
@@ -68,7 +74,11 @@ export class FakeHost implements GitHost {
   async editedAt(_: string, n: number) { return this.edited.get(n) ?? 0; }
   async canWrite(_: string, login: string) { return this.writers.has(login); }
   async comments() { return this.thread; }
-  async pull(_: string, n: number): Promise<Pull> { const p = this.pulls.find((x) => x.number === n) as (typeof this.pulls)[0]; if (p.open) p.head = this.head(p.branch); return { ...p }; }
+  async pull(_: string, n: number): Promise<Pull> {
+    const mine = this.people.find((x) => x.number === n);
+    if (mine || this.merged.has(n)) return { number: n, open: !!mine, merged: this.merged.has(n), head: mine ? this.head(mine.branch) : (this.mergedHead.get(n) ?? ""), mergeable: true, url: "u", mergeCommit: this.merged.get(n) ?? null };
+    const p = this.pulls.find((x) => x.number === n) as (typeof this.pulls)[0]; if (p.open) p.head = this.head(p.branch); return { ...p };
+  }
   async openPulls() { return this.people.map((p) => ({ ...p, head: this.head(p.branch) })); }
   /** Opens a person's pull request from a branch that's already pushed. */
   person(n: number, branch: string, extra: Partial<OpenPull> = {}): OpenPull {
@@ -85,11 +95,15 @@ export class FakeHost implements GitHost {
   }
   async comment(_: string, n: number, body: string, key: string) { if (!this.posted.some((x) => x.key === key)) this.posted.push({ kind: "comment", n, body, key }); this.maybeFail("comment"); return "link"; }
   async review(_: string, n: number, _commit: string, body: string, key: string) { if (!this.posted.some((x) => x.key === key)) this.posted.push({ kind: "review", n, body, key }); return "link"; }
-  async check(_: string, c: { commit: string; conclusion: Conclusion; key: string }) { if (!this.forgeChecks.some((x) => x.key === c.key)) this.forgeChecks.push(c); return "link"; }
+  async check(_: string, c: { commit: string; name: string; conclusion: Conclusion; key: string; role?: string }) { if (!this.forgeChecks.some((x) => x.key === c.key)) this.forgeChecks.push(c); return "link"; }
+  async tagExists(_: string, tag: string) { return this.tags.has(tag); }
+  async createRelease(_: string, r: { tag: string; commit: string; name: string; body: string }) { if (!this.tags.has(r.tag)) { this.tags.add(r.tag); this.releases.push(r); } return `release-${r.tag}`; }
+  async workflowRuns(_: string, _w: string, commit: string) { return this.runs.filter((r) => r.commit === commit); }
   async checks(_: string, commit: string): Promise<Check[]> {
     const r = this.ci[commit] ?? this.ciDefault;
     const forged: Check = { name: "test", app: "someone-else", done: true, passed: true };
-    return r ? [forged, { name: "test", app: "github-actions", done: true, passed: r === "pass" }] : [forged];
+    const review = this.forgeChecks.filter((c) => c.commit === commit && (c.name ?? "forge/review") === "forge/review").map((c) => ({ name: "forge/review", app: "reviewer", done: true, passed: c.conclusion !== "failure" }));
+    return [...(r ? [forged, { name: "test", app: "github-actions", done: true, passed: r === "pass" }] : [forged]), ...review];
   }
   async missingProtection() { return this.missing; }
   async token() { return "host-token"; }
@@ -112,8 +126,9 @@ export function setup(files: Record<string, string> = { "a.txt": "one\n" }) {
   const origin = remote(files);
   const config: Config = {
     label: "forge", skipLabel: "forge-skip", pollSeconds: 1, dataDir: origin.root, image: "x", claudeTokenFile: "",
-    apps: { coder: { id: 1, botId: 11, slug: "coder", key: "" }, reviewer: { id: 2, botId: 22, slug: "reviewer", key: "" } },
-    roles: { coder: { model: "c", effort: "medium", maxTurns: 9 }, reviewer: { model: "r", effort: "high", maxTurns: 9 } },
+    apps: { coder: { id: 1, botId: 11, slug: "coder", key: "" }, reviewer: { id: 2, botId: 22, slug: "reviewer", key: "" }, release: { id: 3, botId: 33, slug: "release", key: "" } },
+    roles: { coder: { model: "c", effort: "medium", maxTurns: 9 }, reviewer: { model: "r", effort: "high", maxTurns: 9 }, release: { model: "n", effort: "low", maxTurns: 5 } },
+    releaseLabel: "forge-release",
     limits: { attempts: 3, runs: 12, minutes: 1 }, repos: [{ name: REPO, base: "main", verify: ["bun test"], ci: ["test"] }],
   };
   const host = new FakeHost(origin.head), runner = new FakeRunner();

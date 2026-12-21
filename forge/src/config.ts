@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-export type Role = "coder" | "reviewer";
+export type Role = "coder" | "reviewer" | "release";
 /** `botId` is the App's user id on GitHub, which ties a commit to it. */
 export interface App { id: number; botId: number; slug: string; key: string }
 export interface RoleConfig { model: string; effort: string; maxTurns: number }
@@ -18,30 +18,40 @@ export interface RepoConfig {
   reviewPeople?: boolean;
   /** Shown on the pull request, so the owner knows what merging does. */
   mergeNote?: string;
+  /** Lets a pull request with the release label be released when it's merged. Needs the release App. */
+  release?: true | {
+    /** Added to the message saying the release worked, such as what still needs approving. */
+    note?: string;
+  };
 }
 export interface Config {
   label: string;
   /** On a pull request, lets it through without a review. */
   skipLabel: string;
+  /** Default `forge-release`. */
+  releaseLabel?: string;
   pollSeconds: number;
   dataDir: string;
   image: string;
   claudeTokenFile: string;
   ntfyUrl?: string;
   ntfyTokenFile?: string;
-  apps: Record<Role, App>;
-  roles: Record<Role, RoleConfig>;
+  apps: Record<"coder" | "reviewer", App> & { release?: App };
+  roles: Record<"coder" | "reviewer", RoleConfig> & { release?: RoleConfig };
   limits: { attempts: number; runs: number; minutes: number };
   repos: RepoConfig[];
 }
 
 export function loadConfig(path: string): Config {
   if (process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is set. The Forge runs on the subscription only, so it won't start.");
-  const c = JSON.parse(readFileSync(path, "utf8")) as Config & { apps: Record<Role, App & { keyFile: string }> };
-  for (const role of ["coder", "reviewer"] as const) {
-    if (!c.apps?.[role]?.id || !c.apps[role].botId || !c.roles?.[role]?.model) throw new Error(`Configuration is missing the ${role} app or role`);
-    c.apps[role].key = readFileSync(c.apps[role].keyFile, "utf8");
+  const c = JSON.parse(readFileSync(path, "utf8")) as Config & { apps: Record<string, App & { keyFile: string }> };
+  const roles = ["coder", "reviewer", ...(c.apps?.release || c.repos?.some((r) => r.release) ? ["release"] : [])] as Role[];
+  for (const role of roles) {
+    const app = c.apps?.[role] as (App & { keyFile: string }) | undefined;
+    if (!app?.id || !app.botId || !c.roles?.[role]?.model) throw new Error(`Configuration is missing the ${role} app or role`);
+    app.key = readFileSync(app.keyFile, "utf8");
   }
+  c.releaseLabel ??= "forge-release";
   for (const r of c.repos ?? []) {
     if (!/^[\w.-]+\/[\w.-]+$/.test(r.name)) throw new Error(`Bad repository name: ${r.name}`);
     if (!r.base || !r.verify?.length || !r.ci?.length) throw new Error(`${r.name} needs base, verify and ci`);

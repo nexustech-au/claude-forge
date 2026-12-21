@@ -17,6 +17,8 @@ tar -cf - package.json bun.lock src roles image deploy Containerfile .containeri
   podman build -q -t localhost/forge-run:latest image
   podman build -q -t localhost/forge:latest .
   cp deploy/forge.container ~/.config/containers/systemd/
+  # The release App is optional.
+  if podman secret inspect forge-release-key >/dev/null 2>&1; then sed -i 's/^Secret=forge-ntfy$/&\nSecret=forge-release-key/' ~/.config/containers/systemd/forge.container; fi
   systemctl --user daemon-reload
   systemctl --user enable --now podman.socket
   podman rm -f -t 1 forge-prepare-proxy forge-agent-proxy >/dev/null 2>&1 || true

@@ -10,7 +10,8 @@ import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const ROLES = ["coder", "reviewer"] as const;
+// Release is optional: register it only if the Forge will make releases.
+const ROLES = ["coder", "reviewer", "release"] as const;
 type Role = (typeof ROLES)[number];
 
 const org = process.argv[2] ?? "";

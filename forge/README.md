@@ -48,6 +48,28 @@ Neither the script nor the Forge can check the next part, so you must: **pull re
 
 Then install both Apps on it. Add it to the `repos` list in `~/.config/forge/config.json` on the host, and restart the Forge with `systemctl --user restart forge`. Each entry has: `name`, `base`, `verify` (commands that pass with no network), `ci` (check names), and `prepare` if it has dependencies, such as `bun install --frozen-lockfile --ignore-scripts`.
 
+## Releases
+
+Optional, and deliberately strict. Add the `forge-release` label to a pull request:
+
+1. When CI and the review have passed, a release round runs: a light model checks the packages are ready to release, picks the level for each from the commits since its last release, and writes the notes.
+2. If it's ready, the Forge adds a commit setting the new versions, and comments with each package's version, level, reason, tag and notes. Reply `patch`, `minor` or `major` to change the level. If it isn't ready, it lists the problems, and a new commit checks again.
+3. Merging is your approval. The Forge creates a GitHub release for each package on the merge commit, which starts `publish.yml`, and reports how it went.
+
+Nothing is released if the pull request is merged before the proposal, or with commits added after it.
+
+The repository must follow one layout:
+
+- packages in `packages/<dir>` with a `package.json`, or `crates/<dir>` with a `Cargo.toml`, or one package at the top. Private packages are left out.
+- tags are the package's name without its npm scope, then `-v` and the version, such as `au-tax-v1.2.0`. Versions are plain `x.y.z`.
+- `.github/workflows/publish.yml` runs on `release: published` and does the publishing.
+
+To turn it on:
+
+1. Register the release App with `scripts/register-apps.ts`, install it on the repository, and store its key as the podman secret `forge-release-key`.
+2. Run `scripts/setup-repo.ts` with `--release`. It adds the label, and a tag ruleset that lets only the release App and admins create release tags.
+3. In the config, add `apps.release`, and `roles.release` with a light model, such as `{ "model": "claude-haiku-5-5", "effort": "low", "maxTurns": 30 }`. For the repository, add `"release": true`, or `"release": { "note": "..." }` to add a line to the message after a release, such as what still needs your approval.
+
 ## Not built yet
 
 - Deleting old transcripts, and a daily copy of the database.

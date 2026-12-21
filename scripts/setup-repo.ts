@@ -1,6 +1,7 @@
-// Gets a repository ready for the Forge: two rulesets and two labels.
+// Gets a repository ready for the Forge: two rulesets and two labels, and with --release, the release label and a rule
+// that only the release App and admins can make release tags.
 //
-//   bun scripts/setup-repo.ts <org>/<repo> --ci <check name> [--ci <another>] [--reviewer-app <id>] [--apply]
+//   bun scripts/setup-repo.ts <org>/<repo> --ci <check name> [--ci <another>] [--release] [--reviewer-app <id>] [--release-app <id>] [--apply]
 //
 // Without --apply it only says what it would do. It uses your `gh` login, which must be an admin of the
 // repository. It never changes a ruleset or label that's already there, so it's safe to run again.
@@ -32,6 +33,18 @@ export function rulesets(ci: string[], reviewerApp: number) {
   ];
 }
 
+/** Release tags, such as au-tax-v1.2.0, can only be made by the release App and admins, and never moved or deleted. */
+export function tagRuleset(releaseApp: number) {
+  return {
+    name: "forge-release-tags", target: "tag", enforcement: "active",
+    conditions: { ref_name: { include: ["refs/tags/*-v*"], exclude: [] } },
+    bypass_actors: [{ actor_id: releaseApp, actor_type: "Integration", bypass_mode: "always" }, { actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }],
+    rules: [{ type: "creation" }, { type: "update" }, { type: "deletion" }],
+  };
+}
+
+const RELEASE_LABELS = [{ name: "forge-release", color: "0e8a16", description: "Check this for release, and release it when it's merged" }];
+
 const LABELS = [
   { name: "forge", color: "5319e7", description: "Approved for the Forge to work on" },
   { name: "forge-skip", color: "c5def5", description: "Let this pull request through without a Forge review" },
@@ -47,14 +60,19 @@ async function gh(path: string, body?: unknown) {
 }
 
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { ci: { type: "string", multiple: true }, "reviewer-app": { type: "string" }, apply: { type: "boolean" }, force: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { ci: { type: "string", multiple: true }, "reviewer-app": { type: "string" }, "release-app": { type: "string" }, release: { type: "boolean" }, apply: { type: "boolean" }, force: { type: "boolean" } } });
   const name = positionals[0] ?? "";
   const ci = values.ci ?? [];
   if (!/^[\w.-]+\/[\w.-]+$/.test(name) || !ci.length) stop("usage: bun scripts/setup-repo.ts <org>/<repo> --ci <check name> [--ci <another>] [--reviewer-app <id>] [--apply]");
 
-  const saved = Bun.file(join(process.env.FORGE_KEY_DIR ?? join(homedir(), ".config", "forge", "apps"), "reviewer.json"));
-  const app = Number(values["reviewer-app"] ?? ((await saved.exists()) ? (await saved.json()).id : 0));
-  if (!Number.isInteger(app) || app <= 0) stop("No Reviewer App found. Run scripts/register-apps.ts first, or pass --reviewer-app <id>.");
+  const saved = async (role: string, given: string | undefined) => {
+    const f = Bun.file(join(process.env.FORGE_KEY_DIR ?? join(homedir(), ".config", "forge", "apps"), `${role}.json`));
+    const id = Number(given ?? ((await f.exists()) ? (await f.json()).id : 0));
+    if (!Number.isInteger(id) || id <= 0) stop(`No ${role} App found. Run scripts/register-apps.ts first, or pass --${role}-app <id>.`);
+    return id;
+  };
+  const app = await saved("reviewer", values["reviewer-app"]);
+  const releaseApp = values.release ? await saved("release", values["release-app"]) : 0;
 
   const repo = await gh(`repos/${name}`);
   if (repo.owner.type !== "Organization") stop(`${repo.owner.login} is a personal account. The Forge needs the repository to be in an organisation.`);
@@ -81,8 +99,8 @@ async function main(): Promise<void> {
       console.log(`${apply ? "Added" : "Would add"}: ${kind} ${w.name}`);
     }
   };
-  await each("label", `repos/${name}/labels`, LABELS, labels);
-  await each("ruleset", `repos/${name}/rulesets`, rulesets(ci, app), rules);
+  await each("label", `repos/${name}/labels`, [...LABELS, ...(releaseApp ? RELEASE_LABELS : [])], labels);
+  await each("ruleset", `repos/${name}/rulesets`, [...rulesets(ci, app), ...(releaseApp ? [tagRuleset(releaseApp)] : [])], rules);
 
   if (!apply && todo) { console.log("\nNothing was changed. Add --apply to do it."); return; }
   console.log(`
@@ -93,7 +111,10 @@ Still to do:
    the commands that check this repository: they must pass with no network. Then restart the Forge with
    systemctl --user restart forge
 
-${JSON.stringify({ name, base: repo.default_branch, prepare: "bun install --frozen-lockfile --ignore-scripts", verify: ["bun test"], ci }, null, 2)}`);
+${JSON.stringify({ name, base: repo.default_branch, prepare: "bun install --frozen-lockfile --ignore-scripts", verify: ["bun test"], ci, ...(releaseApp ? { release: true } : {}) }, null, 2)}${releaseApp ? `
+
+4. Install the Release App on ${name} too. Releases need packages in packages/<dir> or crates/<dir> (or one package
+   at the top), and .github/workflows/publish.yml started by a published release.` : ""}`);
 }
 
 if (import.meta.main) await main();

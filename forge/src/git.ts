@@ -48,6 +48,16 @@ export class GitRepo {
     const r = await this.net(["fetch", "-q", "--prune", "--no-tags", "--no-recurse-submodules", this.url, "+refs/heads/*:refs/heads/*"], token);
     if (r.code) throw new Error(`git fetch failed: ${r.err.slice(0, 500)}`);
   }
+  /** Release tags, needed to find each package's last release. */
+  async fetchTags(token: string): Promise<void> {
+    const r = await this.net(["fetch", "-q", "--no-recurse-submodules", this.url, "+refs/tags/*:refs/tags/*"], token);
+    if (r.code) throw new Error(`git fetch failed: ${r.err.slice(0, 500)}`);
+  }
+  tags(): string[] { return this.text("for-each-ref", "--format=%(refname:strip=2)", "refs/tags").split("\n").filter(Boolean); }
+  /** One line per commit that touched the folder, newest first. */
+  log(from: string | null, to: string, dir: string, max = 100): string {
+    return this.text("log", "--no-merges", `--max-count=${max}`, "--format=%h %as %s", from ? `${from}..${to}` : to, "--", dir || ".");
+  }
   commitOf(branch: string): string { return this.text("rev-parse", "--verify", `refs/heads/${branch}^{commit}`); }
   treeOf(rev: string): string { return this.text("rev-parse", "--verify", `${rev}^{tree}`); }
 
@@ -123,13 +133,36 @@ export class GitRepo {
     });
   }
 
+  /** Every file path in a tree. */
+  paths(rev: string): string[] { return this.sync(["ls-tree", "-r", "-z", "--name-only", rev]).out.toString().split("\0").filter(Boolean); }
+  /** A file's text, or null if it isn't there. */
+  fileAt(rev: string, path: string): string | null {
+    const r = this.sync(["cat-file", "blob", `${rev}:${path}`], { ok: [0, 128] });
+    return r.code ? null : r.out.toString();
+  }
+  mergeBase(a: string, b: string): string { return this.text("merge-base", a, b); }
+  /** A new tree with these files' text replaced. Each must already be an ordinary file. */
+  writeFiles(tree: string, files: Record<string, string>): string {
+    return this.withIndex(tree, (env) => {
+      for (const [path, text] of Object.entries(files)) {
+        const mode = this.text("ls-tree", tree, "--", path).split(" ")[0];
+        if (mode !== "100644" && mode !== "100755") throw new Error(`${path} isn't an ordinary file`);
+        const blob = this.sync(["hash-object", "-w", "--stdin"], { input: Buffer.from(text) }).out.toString().trim();
+        this.sync(["update-index", "--cacheinfo", `${mode},${blob},${path}`], { env });
+      }
+      return this.sync(["write-tree"], { env }).out.toString().trim();
+    });
+  }
+
   commit(tree: string, parents: string[], message: string, who: { name: string; email: string }): string {
     const env = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email };
     return this.sync(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { env, input: Buffer.from(message) }).out.toString().trim();
   }
   /** Never forces. Returns the branch's real head if someone else has moved it. */
-  async push(commit: string, branch: string, token: string): Promise<{ ok: true } | { ok: false; head: string }> {
-    if (!/^forge\/[a-z0-9-]+$/.test(branch)) throw new Error(`Refusing to push to ${branch}`);
+  async push(commit: string, branch: string, token: string, anyBranch = false): Promise<{ ok: true } | { ok: false; head: string }> {
+    // A release pushes its version commit to a person's branch; everything else only to the Forge's own.
+    const allowed = anyBranch ? /^(?!.*\.\.)(?!-)[\w./-]+$/.test(branch) : /^forge\/[a-z0-9-]+$/.test(branch);
+    if (!allowed) throw new Error(`Refusing to push to ${branch}`);
     const remote = async () => (await this.net(["ls-remote", this.url, `refs/heads/${branch}`], token)).out.split("\t")[0] ?? "";
     if ((await remote()) === commit) return { ok: true };
     const r = await this.net(["push", "-q", this.url, `${commit}:refs/heads/${branch}`], token);

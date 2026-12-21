@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { type Event, type State, isActive, step } from "./machine";
+import { type Event, type ReleaseState, type State, canMove, isActive, step } from "./machine";
 
 export interface Work { tree: string; parents: string[]; conflicts: string[] }
 export interface Item {
@@ -15,9 +15,16 @@ export interface Run {
   session: string; status: "open" | "paused" | "done" | "failed" | "lost"; started: string; ended: string | null;
   outcome: string | null; usage: string | null; input: string;
 }
-export type ActionKind = "push" | "pr" | "comment" | "review" | "check" | "notify";
+export type ActionKind = "push" | "pr" | "comment" | "review" | "check" | "notify" | "release";
 export interface Action { id: number; item: number; run: string | null; kind: ActionKind; payload: string; status: string; tries: number; link: string | null }
 export interface NewAction { kind: ActionKind; run?: string; payload: Record<string, unknown> }
+
+export interface Release {
+  id: number; repo: string; pr: number; item: number; level: string; approver: string; state: ReleaseState;
+  /** JSON: the packages, their versions, tags and notes. `head` is the commit the round checked; `bump` the version commit on it. */
+  plan: string | null; head: string | null; bump: string | null; bump_parent: string | null; merge: string | null; notes: string | null; detail: string | null; at: string;
+}
+export type ReleaseFields = Partial<Pick<Release, "level" | "approver" | "plan" | "head" | "bump" | "bump_parent" | "merge" | "notes" | "detail">>;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS item (
@@ -36,6 +43,10 @@ CREATE TABLE IF NOT EXISTS event (
   id INTEGER PRIMARY KEY, item INTEGER NOT NULL REFERENCES item, name TEXT NOT NULL, before TEXT NOT NULL,
   after TEXT, detail TEXT, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pause (reason TEXT PRIMARY KEY, until INTEGER);
+CREATE TABLE IF NOT EXISTS release (
+  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL, item INTEGER NOT NULL REFERENCES item, level TEXT NOT NULL,
+  approver TEXT NOT NULL, state TEXT NOT NULL, plan TEXT, head TEXT, bump TEXT, bump_parent TEXT, merge TEXT, notes TEXT, detail TEXT,
+  at TEXT NOT NULL, UNIQUE (repo, pr));
 `;
 
 const now = () => new Date().toISOString();
@@ -68,9 +79,10 @@ export class Store {
     }).immediate();
   }
 
-  addPull(p: { repo: string; number: number; title: string; author: string; branch: string; head: string }): Item {
+  /** `stopped` holds a pull request the Forge isn't reviewing, so a release has an item to belong to. */
+  addPull(p: { repo: string; number: number; title: string; author: string; branch: string; head: string }, state: "checking" | "stopped" = "checking"): Item {
     this.db.query(`INSERT INTO item (repo, kind, issue, pr, state, title, text_hash, approver, label_event, branch, head)
-      VALUES ($repo, 'pull', $number, $number, 'checking', $title, '', $author, 0, $branch, $head)`).run(p);
+      VALUES ($repo, 'pull', $number, $number, $state, $title, '', $author, 0, $branch, $head)`).run({ ...p, state });
     return this.find(p.repo, p.number) as Item;
   }
 
@@ -130,6 +142,26 @@ export class Store {
     this.db.query("UPDATE run SET status = ?, outcome = ?, usage = COALESCE(?, usage), ended = ? WHERE id = ?").run(status, outcome.slice(0, 4000), usage ? JSON.stringify(usage) : null, now(), id);
   }
   reopenRun(id: string): void { this.db.query("UPDATE run SET status = 'open' WHERE id = ?").run(id); }
+
+  releases(repo?: string): Release[] {
+    return (this.db.query("SELECT * FROM release ORDER BY id").all() as Release[]).filter((r) => !repo || r.repo === repo);
+  }
+  release(id: number): Release { return this.db.query("SELECT * FROM release WHERE id = ?").get(id) as Release; }
+  findRelease(repo: string, pr: number): Release | null { return this.db.query("SELECT * FROM release WHERE repo = ? AND pr = ?").get(repo, pr) as Release | null; }
+  addRelease(r: Pick<Release, "repo" | "pr" | "item" | "level" | "approver">): Release {
+    this.db.query("INSERT INTO release (repo, pr, item, level, approver, state, at) VALUES ($repo, $pr, $item, $level, $approver, 'waiting', $at)").run({ ...r, at: now() });
+    return this.findRelease(r.repo, r.pr) as Release;
+  }
+  /** Moves a release on, with any actions it causes, all or nothing. Refuses a move the table doesn't allow. */
+  moveRelease(id: number, to: ReleaseState, fields: ReleaseFields = {}, actions: NewAction[] = []): void {
+    this.db.transaction(() => {
+      const r = this.release(id);
+      if (!canMove(r.state, to)) throw new Error(`A release can't go from ${r.state} to ${to}`);
+      const all: Record<string, string | number | null> = { ...fields, state: to, at: to === r.state ? r.at : now(), id };
+      this.db.query(`UPDATE release SET ${Object.keys(all).filter((k) => k !== "id").map((k) => `${k} = $${k}`).join(", ")} WHERE id = $id`).run(all);
+      for (const a of actions) this.queue(r.item, { ...a, payload: { ...a.payload, release: id } });
+    }).immediate();
+  }
 
   pause(reason: string, until: number | null): void { this.db.query("INSERT INTO pause (reason, until) VALUES (?, ?) ON CONFLICT (reason) DO UPDATE SET until = excluded.until").run(reason, until); }
   unpause(reason: string): void { this.db.query("DELETE FROM pause WHERE reason = ?").run(reason); }

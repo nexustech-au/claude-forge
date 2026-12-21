@@ -51,3 +51,22 @@ export function step(state: State, event: Event): Step | null {
   if (event === "limit_reached") return isActive(state) ? { next: "escalated" } : null;
   return TABLE[state]?.[event] ?? null;
 }
+
+/** A release, from the label on a pull request to the publish workflow's result. */
+export type ReleaseState = "waiting" | "round" | "proposed" | "invalid" | "merged" | "released" | "done" | "failed" | "withdrawn";
+
+const RELEASE: Record<ReleaseState, ReleaseState[]> = {
+  // Waiting for CI and the review to pass on the pull request's head.
+  waiting: ["waiting", "round", "invalid", "withdrawn", "failed"],
+  // The release agent's round is due or running.
+  round: ["waiting", "proposed", "invalid", "withdrawn", "failed"],
+  // The version commit and proposal are posted. Merging is the approval.
+  proposed: ["proposed", "waiting", "merged", "withdrawn", "failed"],
+  invalid: ["waiting", "invalid", "withdrawn", "failed"],
+  withdrawn: ["waiting"],
+  merged: ["released", "failed"],
+  released: ["done", "failed"],
+  done: [],
+  failed: [],
+};
+export const canMove = (from: ReleaseState, to: ReleaseState): boolean => RELEASE[from].includes(to);
