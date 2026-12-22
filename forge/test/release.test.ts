@@ -99,6 +99,7 @@ test("not ready: the problems are listed, nothing changes, and a new commit chec
   await settle(s);
   expect(s.runner.agents).toHaveLength(4);
   expect(lastSaid(s)).toMatch(/^\*\*Ready to release\.\*\*/);
+  expect(lastSaid(s)).toContain("reload this page, tick **Merge without waiting for requirements to be met (bypass rules)** and merge");
 });
 
 test("a version whose tag already exists isn't proposed", async () => {

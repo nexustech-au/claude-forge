@@ -578,7 +578,7 @@ export class Orchestrator {
         "**Ready to release.** Merging this pull request releases:",
         `| Package | Version | Level | Why | Tag |\n|---|---|---|---|---|\n${table}`,
         `**Release notes**\n\n${notes}`,
-        `${bumped ? "I've added a commit that sets the new version. " : ""}To use a different level, reply \`patch\`, \`minor\` or \`major\`. To not release it, remove the \`${config.releaseLabel ?? "forge-release"}\` label.`,
+        `${bumped ? "I've added a commit that sets the new version. " : ""}To release it, reload this page, tick **Merge without waiting for requirements to be met (bypass rules)** and merge. GitHub only shows that box after a reload. To use a different level, reply \`patch\`, \`minor\` or \`major\`. To not release it, remove the \`${config.releaseLabel ?? "forge-release"}\` label.`,
         `Automated, run \`${run.id}\`.`,
       ].join("\n\n");
       store.moveRelease(r.id, "proposed", { plan: JSON.stringify(plan), level: plan.map((x) => x.level).join(","), detail: null, ...(bumped ? { bump: bumped, bump_parent: head } : {}) }, [

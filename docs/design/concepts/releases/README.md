@@ -33,7 +33,7 @@ flowchart LR
 - The label counts only from someone with write access, on a pull request from the same repository.
 - The round waits until CI and the review have passed on the pull request's head, so it checks what would be merged.
 - A light model runs once, in the same locked container as the other roles, with dependencies installed. It gets each package's version, last release tag and commits since, and the pull request's diff. It checks the release as a release (build, what would be published, exports, README), picks each package's level by semver, and writes the notes. Its answer is checked: it must cover exactly the changed packages, and "ready" must agree with its list of problems.
-- Code then bumps each version from the base branch's, in the manifest and the package's own lockfile entry, as the release App, and never forced. The review carries over to that commit instead of running again. The proposal comment lists each package's old and new version, level, reason, tag and notes.
+- Code then bumps each version from the base branch's, in the manifest and the package's own lockfile entry, as the release App, and never forced. The review carries over to that commit instead of running again. The proposal comment lists each package's old and new version, level, reason, tag and notes. It ends by telling the owner how to merge: reload the page and tick the bypass box. GitHub doesn't show that box after a push until the page is reloaded.
 - A reply of `patch`, `minor` or `major` from someone with write access changes the level for every package, with a new version commit. Any other new commit starts the round again.
 
 **After the merge**
