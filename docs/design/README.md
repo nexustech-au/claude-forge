@@ -1,6 +1,6 @@
 # Forge design workspace (CDS)
 
-The design for the Forge: AI agents that do the routine part of software delivery (triage, fix, review, test) on Nexus Technology's own repositories, with a person deciding what gets merged and released.
+The design for the Forge: AI agents that do the routine part of software delivery (triage, fix, review, test) on Nexustech's own repositories, with a person deciding what gets merged and released.
 
 **Start with [STATUS.md](STATUS.md)**: coverage, decisions, open questions and next steps.
 
